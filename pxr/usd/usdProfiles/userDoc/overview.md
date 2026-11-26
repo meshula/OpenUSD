@@ -95,6 +95,28 @@ Plugin names and paths must still be unique. Core Plug resolves duplicate
 plugin identity before `UsdProfiles` sees the plugin list, so that case is a
 configuration error outside the merge-order guarantee.
 
+#### Validation and diagnostics
+
+`Info.Profiles` is validated when the registry loads:
+
+| Condition | Severity | Effect |
+|---|---|---|
+| wrong-typed `Profiles` / `Capabilities` / `CapabilityStyles` | error | reject the block |
+| capability entry not an object | error | skip the entry |
+| `predecessors` not an array, or a malformed predecessor entry | error | reject the capability |
+| non-bool `deprecated` / `isProfile` / `isDomain` | error | reject the capability |
+| cycle, missing predecessor, no `usd` root, domain mismatch | error | graph invalid |
+| non-string `name` / `docstring` / `style` / `subgraph` | warning | use the default |
+| non-string style-map value | warning | ignore the style |
+| duplicate capability / style / predecessor | warning | deterministic first-wins or conflict |
+| unknown keys, `CapabilityGroups` | ignored | reserved / forward-compatible |
+
+Errors reject the offending block or capability; production logs them and
+continues best-effort, while the conformance loader fails. Warnings load with a
+deterministic interpretation. Unknown keys are ignored so plugin metadata can
+evolve; `CapabilityGroups` is reserved for future visualization grouping — the
+supported grouping field is the per-capability `subgraph`.
+
 ### Profiles
 
 A **profile** is a capability node tagged with `"isProfile": true`. Profiles

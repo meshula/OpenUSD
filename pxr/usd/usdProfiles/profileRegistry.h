@@ -76,6 +76,10 @@ class UsdProfileRegistry : public TfSingleton<UsdProfileRegistry>
     /// warning). Production plugin loading sorts plugins by name, then path,
     /// before calling this, so precedence is deterministic. Direct callers
     /// control their own merge order.
+    ///
+    /// Malformed structural data emits error diagnostics and returns false.
+    /// Wrong-typed presentation fields warn and fall back to defaults. Unknown
+    /// keys are ignored.
     USDPROFILES_API bool MergeProfileData(
         const JsObject& profileData,
         std::set<TfToken>* declaredDomains = nullptr);
