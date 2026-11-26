@@ -105,15 +105,15 @@ class "ClaimsAPI"
     \\code
     profiles = {
         dictionary capabilityUsages = {
-            string "usd.geom.mesh"    = "hard"
-            string "usd.geom.hairAndFur" = "soft"
-            string "usd.shading.mtlx" = "hard"
+            token "usd.geom.mesh"    = "hard"
+            token "usd.geom.hairAndFur" = "soft"
+            token "usd.shading.mtlx" = "hard"
         }
         dictionary profileCompatibility = {
             # profile token and list of present capabilities that 
             # don't pass audit. (may be empty)
-            string[] "profile.studio.vfx.25.08" = []
-            string[] "vnd.yoyodyne.overthruster_v1" = ["usd.geom.hairAndFur"]
+            token[] "profile.studio.vfx.25.08" = []
+            token[] "vnd.yoyodyne.overthruster_v1" = ["usd.geom.hairAndFur"]
         }
     }
     \\endcode

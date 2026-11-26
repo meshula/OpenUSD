@@ -53,6 +53,13 @@ discovers and merges all registered capability data at startup:
                         "docstring": "Polygonal mesh geometry",
                         "style": "core"
                     },
+                    "studio.vfx.25.11": {
+                        "predecessors": ["usd.geom.mesh"],
+                        "name": "VFX Profile 25.11",
+                        "docstring": "November 2025 VFX pipeline profile",
+                        "style": "profile",
+                        "isProfile": true
+                    },
                     "studio.vfx.26.08": {
                         "predecessors": [
                             "usd.geom.mesh",
@@ -129,7 +136,8 @@ pipeline target, such as a versioned studio release target or a platform
 conformance level.
 
 Profiles participate in the DAG the same way as any other capability. Expressing
-profile supersession uses a deprecated edge from the new profile to the old one:
+profile supersession uses a deprecated edge from the new profile to the old one.
+Assuming `studio.vfx.25.11` is declared in the same `Capabilities` block:
 
 ```{code-block} json
 "studio.vfx.26.08": {
@@ -193,7 +201,8 @@ class "ColorSpaceAPI"
         }
     }
 )
-{ ... }
+{
+}
 ```
 
 `impliesCapabilities` is a plain string array of capability names, like
@@ -237,29 +246,37 @@ the DAG it owns by including a `Profiles.Capabilities` block alongside the
 `Types` block in its `plugInfo.json`:
 
 ```{code-block} json
-"Profiles": {
-    "Capabilities": {
-        "usd": {
-            "name": "USD",
-            "docstring": "Root capability for the USD taxonomy.",
-            "style": "core",
-            "subgraph": "Foundation"
+{
+    "Plugins": [{
+        "Info": {
+            "Profiles": {
+                "Capabilities": {
+                    "usd": {
+                        "name": "USD",
+                        "docstring": "Root capability for the USD taxonomy.",
+                        "style": "core",
+                        "subgraph": "Foundation"
+                    },
+                    "usd.core": {
+                        "predecessors": ["usd"],
+                        "name": "usd core library",
+                        "docstring": "Capabilities introduced by the pxr/usd/usd library.",
+                        "style": "core",
+                        "subgraph": "Foundation"
+                    },
+                    "usd.core.colorspace": {
+                        "predecessors": ["usd.core"],
+                        "name": "Color Space",
+                        "docstring": "Color space authoring via UsdColorSpaceAPI / UsdColorSpaceDefinitionAPI.",
+                        "style": "core",
+                        "subgraph": "Foundation"
+                    }
+                }
+            }
         },
-        "usd.core": {
-            "predecessors": ["usd"],
-            "name": "usd core library",
-            "docstring": "Capabilities introduced by the pxr/usd/usd library.",
-            "style": "core",
-            "subgraph": "Foundation"
-        },
-        "usd.core.colorspace": {
-            "predecessors": ["usd.core"],
-            "name": "Color Space",
-            "docstring": "Color space authoring via UsdColorSpaceAPI / UsdColorSpaceDefinitionAPI.",
-            "style": "core",
-            "subgraph": "Foundation"
-        }
-    }
+        "Name": "usd",
+        "Type": "resource"
+    }]
 }
 ```
 
@@ -276,39 +293,43 @@ plugins that are not USD API schemas and therefore have no `schema.usda` to
 annotate.
 
 For example, `usdMtlx` declares that referencing a `.mtlx` layer requires the
-`usd.mtlx.fileformat` capability:
+`usd.mtlx.fileformat` capability. A standalone `plugInfo.json` document can
+carry both the type declaration and its capability seeds:
 
 ```{code-block} json
-"UsdMtlxFileFormat": {
-    "bases": ["SdfFileFormat"],
-    "extensions": ["mtlx"],
-    "formatId": "mtlx",
-    "impliesCapabilities": ["usd.mtlx.fileformat"],
-    ...
-}
-```
-
-The corresponding `Profiles.Capabilities` block (in the same `plugInfo.json`)
-seeds the part of the DAG that `usdMtlx` owns:
-
-```{code-block} json
-"Profiles": {
-    "Capabilities": {
-        "usd.mtlx": {
-            "predecessors": ["usd.core"],
-            "name": "usdMtlx library",
-            "docstring": "Capabilities introduced by the pxr/usd/usdMtlx library.",
-            "style": "core",
-            "subgraph": "Foundation"
+{
+    "Plugins": [{
+        "Info": {
+            "Profiles": {
+                "Capabilities": {
+                    "usd.mtlx": {
+                        "predecessors": ["usd.core"],
+                        "name": "usdMtlx library",
+                        "docstring": "Capabilities introduced by the pxr/usd/usdMtlx library.",
+                        "style": "core",
+                        "subgraph": "Foundation"
+                    },
+                    "usd.mtlx.fileformat": {
+                        "predecessors": ["usd.mtlx"],
+                        "name": "MaterialX File Format",
+                        "docstring": "Support for referencing .mtlx files as USD layers via UsdMtlxFileFormat.",
+                        "style": "core",
+                        "subgraph": "Foundation"
+                    }
+                }
+            },
+            "Types": {
+                "UsdMtlxFileFormat": {
+                    "bases": ["SdfFileFormat"],
+                    "extensions": ["mtlx"],
+                    "formatId": "mtlx",
+                    "impliesCapabilities": ["usd.mtlx.fileformat"]
+                }
+            }
         },
-        "usd.mtlx.fileformat": {
-            "predecessors": ["usd.mtlx"],
-            "name": "MaterialX File Format",
-            "docstring": "Support for referencing .mtlx files as USD layers via UsdMtlxFileFormat.",
-            "style": "core",
-            "subgraph": "Foundation"
-        }
-    }
+        "Name": "usdMtlx",
+        "Type": "resource"
+    }]
 }
 ```
 
@@ -505,6 +526,17 @@ consult classes at all.
 `results` is cleared at entry, including when the query returns early with
 `NoPath`.
 
+#### Query cheatsheet
+
+| Query | Result |
+|---|---|
+| `HasPredecessor("profile.25.11", "usd.geom.mesh")` | `ValidPath` |
+| `HasPredecessor("profile.26.08", "usd.geom.mesh")` | `DeprecationConflict` |
+| `CoversCapabilities("profile.25.11", {"usd.geom.mesh"})` | `ValidPath` |
+| `CoversCapabilities("profile.25.11", {"no.such.cap"})` | `NoPath` |
+| `CoversCapabilities("no.such.profile", {"usd"})` | `NoPath` |
+| `ResolveCapability("usd.physics_v9")` | highest registered `usd.physics_vN` |
+
 ```{admonition} Querying Without a Stage
 :class: note
 
@@ -523,9 +555,19 @@ field, using two sub-dictionaries:
 ```{code-block} usda
 def Mesh "Body" (
     prepend apiSchemas = ["ClaimsAPI"]
+    profiles = {
+        dictionary capabilityUsages = {
+            token "usd.geom.mesh" = "hard"
+            token "usd.shading.mtlx" = "hard"
+            token "usd.geom.hairAndFur" = "soft"
+        }
+        dictionary profileCompatibility = {
+            token[] "studio.vfx.26.08" = []
+            token[] "studio.mobile.v1" = ["usd.geom.hairAndFur"]
+        }
+    }
 )
 {
-    # mesh attributes ...
 }
 ```
 
