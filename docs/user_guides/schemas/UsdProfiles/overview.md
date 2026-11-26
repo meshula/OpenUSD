@@ -146,10 +146,16 @@ deprecated `studio.vfx.25.11`.
 ### Capability Versioning
 
 Capabilities can be versioned with a `_vN` suffix (e.g. `usd.physics_v2`).
-`ResolveCapability()` automatically selects the highest registered versioned
-form of an unversioned name, so callers can pass `"usd.physics"` and
-transparently receive results for `"usd.physics_v2"`. `CoversCapabilities()`
-and `HasPredecessor()` both resolve tokens before querying the graph.
+`_v0` is a versioned form, distinct from the unversioned name.
+`ResolveCapability()` selects the highest registered form of the base name:
+`_v0` outranks the unversioned form, and any versioned input (`_v0`, `_v1`,
+`_v9`) resolves to the highest registered versioned sibling. If no versioned
+form exists, the unversioned base is used. `CoversCapabilities()` and
+`HasPredecessor()` both resolve tokens before querying the graph.
+
+While a versioned sibling exists, resolving queries cannot address the literal
+unversioned node. Direct graph queries (`HasCapability()`,
+`GetPredecessors()`, `GetTransitivePredecessors()`) take literal tokens.
 
 (usdProfiles_schema_implied_capabilities)=
 ## Schema-Implied Capabilities

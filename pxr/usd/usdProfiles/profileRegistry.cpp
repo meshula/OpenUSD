@@ -866,7 +866,9 @@ UsdProfileRegistry::ParseCapabilityVersion(const TfToken& capability)
     }
 
     if (pos == std::string::npos) {
-        return {capability, 0};
+        // No _vN suffix: -1 distinguishes the unversioned form from _v0,
+        // which is a versioned form with version number 0.
+        return {capability, -1};
     }
 
     TfToken baseName(s.substr(0, pos));
@@ -880,34 +882,28 @@ UsdProfileRegistry::ResolveCapability(const TfToken& capability)
 {
     UsdProfileRegistry& instance = UsdProfileRegistry::GetInstance();
 
-    // Parse the input to get its base name.
+    // Parse the input to get its base name. The input's version number does
+    // not constrain resolution: every form of the base resolves to the highest
+    // registered form, whether that is the input itself or a sibling.
     auto [inputBase, inputVersion] = ParseCapabilityVersion(capability);
+    (void)inputVersion;
 
     // Scan all registered capabilities for siblings sharing the same base name.
-    // Track the best: versioned beats unversioned; highest version wins.
+    // Highest version wins; _v0 is versioned (0) and outranks the unversioned
+    // form (-1). With no versioned sibling, the unversioned base wins.
     TfToken best;
-    int bestVersion = -1;  // -1 = nothing found yet
+    int bestVersion = -2;  // -2 = nothing found yet
 
     for (const TfToken& cap : instance._capabilityGraph->GetAllCapabilities()) {
         auto [base, ver] = ParseCapabilityVersion(cap);
         if (base != inputBase) continue;
 
-        if (bestVersion < 0) {
-            // First candidate.
-            best = cap;
-            bestVersion = ver;
-        } else if (ver > bestVersion) {
-            // Higher version wins (versioned always > unversioned since ver=0
-            // for unversioned and we only get here when bestVersion >= 0).
+        if (bestVersion == -2 || ver > bestVersion) {
             best = cap;
             bestVersion = ver;
         }
     }
 
-    if (bestVersion < 0) {
-        // Nothing registered under this base name at all.
-        return TfToken();
-    }
     return best;
 }
 

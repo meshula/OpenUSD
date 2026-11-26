@@ -293,6 +293,11 @@ class TestParseCapabilityVersion(unittest.TestCase):
     def test_Unversioned(self):
         base, ver = PR.ParseCapabilityVersion("usd.physics")
         self.assertEqual(base, "usd.physics")
+        self.assertEqual(ver, -1)
+
+    def test_VersionZero(self):
+        base, ver = PR.ParseCapabilityVersion("usd.physics_v0")
+        self.assertEqual(base, "usd.physics")
         self.assertEqual(ver, 0)
 
     def test_StandardSuffix(self):
@@ -308,22 +313,22 @@ class TestParseCapabilityVersion(unittest.TestCase):
     def test_VInMiddle(self):
         base, ver = PR.ParseCapabilityVersion("usd._v2.geom")
         self.assertEqual(base, "usd._v2.geom")
-        self.assertEqual(ver, 0)
+        self.assertEqual(ver, -1)
 
     def test_VNoDigits(self):
         base, ver = PR.ParseCapabilityVersion("usd.foo_v")
         self.assertEqual(base, "usd.foo_v")
-        self.assertEqual(ver, 0)
+        self.assertEqual(ver, -1)
 
     def test_Empty(self):
         base, ver = PR.ParseCapabilityVersion("")
         self.assertEqual(base, "")
-        self.assertEqual(ver, 0)
+        self.assertEqual(ver, -1)
 
     def test_VFollowedByNonDigit(self):
         base, ver = PR.ParseCapabilityVersion("usd.foo_v2x")
         self.assertEqual(base, "usd.foo_v2x")
-        self.assertEqual(ver, 0)
+        self.assertEqual(ver, -1)
 
 
 class TestResolveCapability(unittest.TestCase):
@@ -338,11 +343,23 @@ class TestResolveCapability(unittest.TestCase):
                          "usd.physics_v2")
         self.assertEqual(PR.ResolveCapability("usd.physics_v2"),
                          "usd.physics_v2")
+        self.assertEqual(PR.ResolveCapability("usd.physics_v0"),
+                         "usd.physics_v2")
+        self.assertEqual(PR.ResolveCapability("usd.physics_v9"),
+                         "usd.physics_v2")
         self.assertEqual(PR.ResolveCapability("yoyo.tool_v2"),
                          "yoyo.tool_v5")
         self.assertEqual(PR.ResolveCapability("yoyo.tool_v5"),
                          "yoyo.tool_v5")
+        self.assertEqual(PR.ResolveCapability("yoyo.zero"),
+                         "yoyo.zero_v0")
+        self.assertEqual(PR.ResolveCapability("yoyo.zero_v0"),
+                         "yoyo.zero_v0")
+        self.assertEqual(PR.ResolveCapability("yoyo.zero_v9"),
+                         "yoyo.zero_v0")
         self.assertEqual(PR.ResolveCapability("usd.geom"),
+                         "usd.geom")
+        self.assertEqual(PR.ResolveCapability("usd.geom_v9"),
                          "usd.geom")
         self.assertEqual(PR.ResolveCapability("usd"), "usd")
         self.assertEqual(PR.ResolveCapability("no.such.cap"), "")

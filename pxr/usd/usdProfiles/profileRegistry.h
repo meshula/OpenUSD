@@ -139,24 +139,32 @@ class UsdProfileRegistry : public TfSingleton<UsdProfileRegistry>
     std::set<CapabilityResult> GetTransitivePredecessors(const TfToken& capability);
 
     /// Parse the \c _vN version suffix from a capability token.
-    /// Returns the base name and integer version, where an unversioned
-    /// capability (e.g. \c usd.physics) returns version 0.
+    /// Returns the base name and integer version. The unversioned form
+    /// (e.g. \c usd.physics) returns \c -1; \c _v0 is a versioned form and
+    /// returns \c 0.
     /// Examples:
-    /// \li \c usd.physics      → {usd.physics, 0}
+    /// \li \c usd.physics      → {usd.physics, -1}
+    /// \li \c usd.physics_v0   → {usd.physics, 0}
     /// \li \c usd.physics_v2   → {usd.physics, 2}
     /// \li \c yoyo.foo_v10     → {yoyo.foo, 10}
     USDPROFILES_API static 
     std::pair<TfToken, int> ParseCapabilityVersion(const TfToken& capability);
 
-    /// Return the preferred registered capability for the given token,
+    /// Return the highest registered form of the base name for \p capability,
     /// applying the versioning precedence rules from §6 of the Profiles spec:
-    /// - A versioned form (\c _vN) is preferred over the unversioned base name.
+    /// - A versioned form (\c _vN, including \c _v0) is preferred over the
+    ///   unversioned base name.
     /// - Among multiple versioned forms, the highest N wins.
     ///
-    /// If \p capability is already the preferred form (or no versioned siblings
-    /// are registered), returns \p capability unchanged.
-    /// Returns an empty \c TfToken if neither \p capability nor any versioned
-    /// sibling is registered.
+    /// The input's own version does not constrain the result: \c _v1 and
+    /// \c _v9 both resolve to the highest registered versioned sibling. When
+    /// no versioned form is registered, the unversioned base is used if it is
+    /// registered. Returns an empty \c TfToken if no form of the base is
+    /// registered.
+    ///
+    /// Resolving queries cannot address the literal unversioned node while a
+    /// versioned sibling exists. Direct graph queries (\c HasCapability,
+    /// \c GetPredecessors, \c GetTransitivePredecessors) take literal tokens.
     USDPROFILES_API static TfToken ResolveCapability(const TfToken& capability);
 
     /// Return whether \p capabilityA has \p capabilityB anywhere in its

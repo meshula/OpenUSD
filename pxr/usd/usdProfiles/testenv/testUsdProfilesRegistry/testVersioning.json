@@ -18,6 +18,11 @@
                             "docstring": "USD physics v1 (original)",
                             "name": "USD Physics"
                         },
+                        "usd.physics_v0": {
+                            "predecessors": ["usd.geom"],
+                            "docstring": "USD physics v0 (versioned zero)",
+                            "name": "USD Physics v0"
+                        },
                         "usd.physics_v2": {
                             "predecessors": [
                                 "usd.geom",
@@ -38,6 +43,16 @@
                             ],
                             "docstring": "Yoyodyne tool version 5, supersedes v2",
                             "name": "Yoyo Tool v5"
+                        },
+                        "yoyo.zero": {
+                            "predecessors": ["usd"],
+                            "docstring": "Yoyodyne tool, unversioned form",
+                            "name": "Yoyo Zero"
+                        },
+                        "yoyo.zero_v0": {
+                            "predecessors": ["usd"],
+                            "docstring": "Yoyodyne tool version zero",
+                            "name": "Yoyo Zero v0"
                         },
                         "profile.sim": {
                             "predecessors": ["usd.physics_v2"],

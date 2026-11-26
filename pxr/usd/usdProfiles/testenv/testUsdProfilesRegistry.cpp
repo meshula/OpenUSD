@@ -550,10 +550,18 @@ TestUnknownCapabilityQueries()
 static void
 TestParseCapabilityVersion()
 {
-    // Unversioned: version 0, base name = full token
+    // Unversioned: version -1, base name = full token
     {
         auto [base, ver] = UsdProfileRegistry::ParseCapabilityVersion(
             TfToken("usd.physics"));
+        TF_AXIOM(base == TfToken("usd.physics"));
+        TF_AXIOM(ver == -1);
+    }
+
+    // _v0 is versioned, with version number 0
+    {
+        auto [base, ver] = UsdProfileRegistry::ParseCapabilityVersion(
+            TfToken("usd.physics_v0"));
         TF_AXIOM(base == TfToken("usd.physics"));
         TF_AXIOM(ver == 0);
     }
@@ -579,7 +587,7 @@ TestParseCapabilityVersion()
         auto [base, ver] = UsdProfileRegistry::ParseCapabilityVersion(
             TfToken("usd._v2.geom"));
         TF_AXIOM(base == TfToken("usd._v2.geom"));
-        TF_AXIOM(ver == 0);
+        TF_AXIOM(ver == -1);
     }
 
     // _v suffix with no digits — not a version
@@ -587,14 +595,14 @@ TestParseCapabilityVersion()
         auto [base, ver] = UsdProfileRegistry::ParseCapabilityVersion(
             TfToken("usd.foo_v"));
         TF_AXIOM(base == TfToken("usd.foo_v"));
-        TF_AXIOM(ver == 0);
+        TF_AXIOM(ver == -1);
     }
 
     // Empty token
     {
         auto [base, ver] = UsdProfileRegistry::ParseCapabilityVersion(TfToken());
         TF_AXIOM(base == TfToken());
-        TF_AXIOM(ver == 0);
+        TF_AXIOM(ver == -1);
     }
 
     // _vN followed by non-digit — not a version suffix
@@ -602,7 +610,7 @@ TestParseCapabilityVersion()
         auto [base, ver] = UsdProfileRegistry::ParseCapabilityVersion(
             TfToken("usd.foo_v2x"));
         TF_AXIOM(base == TfToken("usd.foo_v2x"));
-        TF_AXIOM(ver == 0);
+        TF_AXIOM(ver == -1);
     }
 
     printf("  TestParseCapabilityVersion passed\n");
@@ -628,20 +636,38 @@ TestResolveCapability()
     TF_AXIOM(UsdProfileRegistry::ResolveCapability(TfToken("usd.physics_v2"))
              == TfToken("usd.physics_v2"));
 
+    // _v0 is versioned; versioned inputs resolve to the highest sibling,
+    // whether the input is lower, higher, or unregistered.
+    TF_AXIOM(UsdProfileRegistry::ResolveCapability(TfToken("usd.physics_v0"))
+             == TfToken("usd.physics_v2"));
+    TF_AXIOM(UsdProfileRegistry::ResolveCapability(TfToken("usd.physics_v9"))
+             == TfToken("usd.physics_v2"));
+
     // Multiple versioned, no unversioned: highest wins
     TF_AXIOM(UsdProfileRegistry::ResolveCapability(TfToken("yoyo.tool_v2"))
              == TfToken("yoyo.tool_v5"));
     TF_AXIOM(UsdProfileRegistry::ResolveCapability(TfToken("yoyo.tool_v5"))
              == TfToken("yoyo.tool_v5"));
 
-    // No versioned siblings → resolves to itself
+    // _v0 outranks the unversioned form; all versioned inputs resolve to it.
+    TF_AXIOM(UsdProfileRegistry::ResolveCapability(TfToken("yoyo.zero"))
+             == TfToken("yoyo.zero_v0"));
+    TF_AXIOM(UsdProfileRegistry::ResolveCapability(TfToken("yoyo.zero_v0"))
+             == TfToken("yoyo.zero_v0"));
+    TF_AXIOM(UsdProfileRegistry::ResolveCapability(TfToken("yoyo.zero_v9"))
+             == TfToken("yoyo.zero_v0"));
+
+    // No versioned siblings → resolves to the unversioned form for any input.
     TF_AXIOM(UsdProfileRegistry::ResolveCapability(TfToken("usd.geom"))
+             == TfToken("usd.geom"));
+    TF_AXIOM(UsdProfileRegistry::ResolveCapability(TfToken("usd.geom_v9"))
              == TfToken("usd.geom"));
     TF_AXIOM(UsdProfileRegistry::ResolveCapability(TfToken("usd"))
              == TfToken("usd"));
 
     // Unknown capability → empty token
     TF_AXIOM(UsdProfileRegistry::ResolveCapability(TfToken("no.such.cap")).IsEmpty());
+    TF_AXIOM(UsdProfileRegistry::ResolveCapability(TfToken("no.such_v9")).IsEmpty());
     TF_AXIOM(UsdProfileRegistry::ResolveCapability(TfToken()).IsEmpty());
 
     printf("  TestResolveCapability passed\n");
