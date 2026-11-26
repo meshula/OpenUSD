@@ -826,6 +826,77 @@ TestUsdRoot()
 }
 
 //----------------------------------------------------------------------------
+// TestDuplicateMergePolicy
+//
+// Duplicate capability ids and style keys keep the first definition in
+// plugin-name order. The fixture lists TestPluginZ before TestPluginA, so a
+// passing test proves the loader applies the same name precedence as the
+// production merge.
+//----------------------------------------------------------------------------
+
+static void
+TestDuplicateMergePolicy()
+{
+    std::vector<std::string> errors;
+    bool ok = Usd_ProfilesRegistryTestLoadFromFile(
+        "testDuplicateCapabilityStyle.json", &errors);
+    TF_AXIOM(ok);
+    TF_AXIOM(errors.empty());
+
+    VtDictionary md =
+        UsdProfileRegistry::GetCapabilityMetadata(TfToken("dup.cap"));
+    TF_AXIOM(md.count("name"));
+    TF_AXIOM(md["name"].Get<std::string>() == "Dup From A");
+    TF_AXIOM(UsdProfileRegistry::GetStyleForCapability(TfToken("dup.cap"))
+             == TfToken("astyle"));
+
+    const auto styles = UsdProfileRegistry::GetCapabilityStyles();
+    TF_AXIOM(styles.count(TfToken("shared")));
+    TF_AXIOM(styles.at(TfToken("shared")) == "a");
+    // Non-conflicting style keys from both plugins still merge.
+    TF_AXIOM(styles.count(TfToken("astyle")));
+    TF_AXIOM(styles.count(TfToken("zstyle")));
+
+    printf("  TestDuplicateMergePolicy passed\n");
+}
+
+//----------------------------------------------------------------------------
+// TestDuplicateEdges
+//
+// A valid and a deprecated edge to the same predecessor are one
+// DeprecationConflict, and the direct and transitive queries agree with
+// HasPredecessor.
+//----------------------------------------------------------------------------
+
+static void
+TestDuplicateEdges()
+{
+    std::vector<std::string> errors;
+    bool ok = Usd_ProfilesRegistryTestLoadFromFile(
+        "testDuplicateEdges.json", &errors);
+    TF_AXIOM(ok);
+    TF_AXIOM(errors.empty());
+
+    const TfToken usd("usd");
+    const TfToken dup("dup.edge");
+
+    const auto preds = UsdProfileRegistry::GetPredecessors(dup);
+    TF_AXIOM(preds.size() == 1);
+    TF_AXIOM(preds.begin()->capability == usd);
+    TF_AXIOM(preds.begin()->status == QS::DeprecationConflict);
+
+    TF_AXIOM(UsdProfileRegistry::HasPredecessor(dup, usd)
+             == QS::DeprecationConflict);
+
+    const auto trans = UsdProfileRegistry::GetTransitivePredecessors(dup);
+    TF_AXIOM(trans.size() == 1);
+    TF_AXIOM(trans.begin()->capability == usd);
+    TF_AXIOM(trans.begin()->status == QS::DeprecationConflict);
+
+    printf("  TestDuplicateEdges passed\n");
+}
+
+//----------------------------------------------------------------------------
 // TestFileNotFound
 //----------------------------------------------------------------------------
 
@@ -869,6 +940,8 @@ main(int argc, char* argv[])
     TestResolveCapability();
     TestVersioningQueries();
     TestUsdRoot();
+    TestDuplicateMergePolicy();
+    TestDuplicateEdges();
 
     printf("All tests passed\n");
     return 0;

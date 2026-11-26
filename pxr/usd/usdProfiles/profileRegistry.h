@@ -70,6 +70,12 @@ class UsdProfileRegistry : public TfSingleton<UsdProfileRegistry>
     /// Subgraphs from a "Profiles" JsObject into the graph.
     /// If \p declaredDomains is non-null, it receives the capabilities in
     /// \p profileData that are tagged with \c "isDomain": true.
+    ///
+    /// Duplicate capability ids and capability-style keys keep the first
+    /// definition encountered; later definitions are ignored (with a
+    /// warning). Production plugin loading sorts plugins by name, then path,
+    /// before calling this, so precedence is deterministic. Direct callers
+    /// control their own merge order.
     USDPROFILES_API bool MergeProfileData(
         const JsObject& profileData,
         std::set<TfToken>* declaredDomains = nullptr);
@@ -109,8 +115,10 @@ class UsdProfileRegistry : public TfSingleton<UsdProfileRegistry>
     };
 
     /// Return all direct predecessors (incoming edges) of \p capability.
-    /// Each entry carries the predecessor token and \c ValidPath or
-    /// \c Deprecated reflecting whether that edge is deprecated.
+    /// Each entry carries the predecessor token and a \c QueryStatus:
+    /// \c ValidPath or \c Deprecated for a single edge. If duplicate edges
+    /// name the same predecessor with conflicting deprecation, the entry is
+    /// reported as \c DeprecationConflict, matching \c HasPredecessor.
     /// Returns an empty set if \p capability is unknown or has no predecessors.
     /// \sa HasCapability
     USDPROFILES_API static

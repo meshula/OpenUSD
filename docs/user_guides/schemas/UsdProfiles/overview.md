@@ -81,6 +81,20 @@ roots are allowed; for example, a vendor may root its own taxonomy at
 `yoyodyne` alongside `usd`. Root names are unique: a repeated root name is the
 same node, not a second root.
 
+#### Merge order and duplicate definitions
+
+Plugins are merged in ascending plugin-name order; the plugin path is only a
+tiebreak for same-name plugins. Within one `Profiles` block, keys are visited
+in lexicographic order. Duplicate capability ids and capability-style keys keep
+the first definition and warn when a later definition conflicts, so the
+lowest-named plugin wins. Duplicate predecessor entries are preserved as a
+conflict: a valid and a deprecated edge to the same predecessor reports
+`DeprecationConflict`.
+
+Plugin names and paths must still be unique. Core Plug resolves duplicate
+plugin identity before `UsdProfiles` sees the plugin list, so that case is a
+configuration error outside the merge-order guarantee.
+
 ### Profiles
 
 A **profile** is a capability node tagged with `"isProfile": true`. Profiles

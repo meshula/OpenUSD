@@ -277,6 +277,7 @@ bool UsdProfileRegistry::_CapabilityGraph::ValidateAcyclic(
                     cycleNodes.push_back(id.GetString());
                 }
             }
+            std::sort(cycleNodes.begin(), cycleNodes.end());
             errors->push_back(TfStringPrintf(
                 "Graph contains a cycle involving nodes: %s",
                 TfStringJoin(cycleNodes, ", ").c_str()));
@@ -443,15 +444,27 @@ UsdProfileRegistry::_CapabilityGraph::DepthFirstSearch(
 
 std::set<UsdProfileRegistry::CapabilityResult>
 UsdProfileRegistry::_CapabilityGraph::GetPredecessors(const TfToken& cap) const {
-    std::set<UsdProfileRegistry::CapabilityResult> result;
+    // Collapse duplicate edges for the same predecessor. A valid and a
+    // deprecated edge to the same node are a DeprecationConflict, matching
+    // HasPredecessor's path semantics.
+    std::map<TfToken, UsdProfileRegistry::QueryStatus> statuses;
     auto it = incomingEdgeMap.find(cap);
     if (it != incomingEdgeMap.end()) {
         for (const auto& edge : it->second) {
             UsdProfileRegistry::QueryStatus status = edge.deprecated
                 ? UsdProfileRegistry::QueryStatus::Deprecated
                 : UsdProfileRegistry::QueryStatus::ValidPath;
-            result.insert({edge.name, status});
+            auto [sit, inserted] = statuses.emplace(edge.name, status);
+            if (!inserted && sit->second != status) {
+                sit->second =
+                    UsdProfileRegistry::QueryStatus::DeprecationConflict;
+            }
         }
+    }
+
+    std::set<UsdProfileRegistry::CapabilityResult> result;
+    for (const auto& [name, status] : statuses) {
+        result.insert({name, status});
     }
     return result;
 }
@@ -1223,7 +1236,13 @@ UsdProfileRegistry::MergeProfileData(
     JsObject stylesData;
     if (_GetKey(profileData, _tokens->CapabilityStylesKey, &stylesData)) {
         for (const auto& stylePair : stylesData) {
-            _capabilityStyles[TfToken(stylePair.first)] = stylePair.second.GetString();
+            const TfToken style(stylePair.first);
+            const std::string value = stylePair.second.GetString();
+            const auto [it, inserted] = _capabilityStyles.emplace(style, value);
+            if (!inserted && it->second != value) {
+                TF_WARN("Duplicate capability style '%s' - keeping the "
+                        "first definition", style.GetText());
+            }
         }
     }
 
@@ -1350,10 +1369,21 @@ UsdProfileRegistry::_RegisterFromPlugins()
     //   Pass 1+2 - Collect styles/groups and build graph (via shared helper)
     //   Pass 3   - Validate the graph (acyclic, edges resolve)
 
-    const PlugPluginPtrVector& plugins =
+    // GetAllPlugins() returns the contents of Plug's robin_map in an
+    // unspecified order. Sort by the plugin's logical identity before merging
+    // so duplicate capability/style precedence does not depend on plugin
+    // discovery order. The path only breaks ties between same-name plugins.
+    PlugPluginPtrVector plugins =
         PlugRegistry::GetInstance().GetAllPlugins();
+    std::sort(plugins.begin(), plugins.end(),
+              [](const PlugPluginPtr& a, const PlugPluginPtr& b) {
+                  if (a->GetName() != b->GetName()) {
+                      return a->GetName() < b->GetName();
+                  }
+                  return a->GetPath() < b->GetPath();
+              });
 
-    for (auto plug : plugins) {
+    for (const PlugPluginPtr& plug : plugins) {
         const JsObject& plug_metadata = plug->GetMetadata();
 
         JsObject profileData;
@@ -1392,7 +1422,8 @@ UsdProfileRegistry::_RegisterFromPlugins()
     _capabilityGraph->ValidateRoot(&errors);
     _ValidatePluginDomains(&errors);
 
-    for (const std::string& err : errors) {
+    std::sort(errors.begin(), errors.end());
+    for (const auto& err : errors) {
         TF_WARN("%s", err.c_str());
     }
 }
@@ -1461,6 +1492,18 @@ public:
         }
 
         const JsArray& plugins = pluginsIt->second.GetJsArray();
+
+        // Production merges plugins in name order. Mirror that here so
+        // fixtures test the same duplicate precedence regardless of array
+        // order. (The production path uses path only as a same-name tiebreak.)
+        struct _PluginBlock {
+            std::string name;
+            size_t index;
+            JsObject profileData;
+        };
+        std::vector<_PluginBlock> blocks;
+
+        size_t pluginIndex = 0;
         for (const JsValue& pluginValue : plugins) {
             if (!pluginValue.IsObject()) {
                 continue;
@@ -1479,12 +1522,23 @@ public:
                 continue;
             }
 
+            blocks.push_back({_GetStringFromDict(pluginObj, "Name"),
+                              pluginIndex++, std::move(profileData)});
+        }
+
+        std::sort(blocks.begin(), blocks.end(),
+                  [](const _PluginBlock& a, const _PluginBlock& b) {
+                      if (a.name != b.name) {
+                          return a.name < b.name;
+                      }
+                      return a.index < b.index;
+                  });
+
+        for (const _PluginBlock& block : blocks) {
             std::set<TfToken> declaredDomains;
-            instance.MergeProfileData(profileData, &declaredDomains);
+            instance.MergeProfileData(block.profileData, &declaredDomains);
             if (!declaredDomains.empty()) {
-                const std::string pluginName =
-                    _GetStringFromDict(pluginObj, "Name");
-                instance._pluginDomains[pluginName].insert(
+                instance._pluginDomains[block.name].insert(
                     declaredDomains.begin(), declaredDomains.end());
             }
         }
@@ -1504,6 +1558,7 @@ public:
         }
         instance._ValidatePluginDomains(&validationErrors);
 
+        std::sort(validationErrors.begin(), validationErrors.end());
         if (errors) {
             errors->insert(errors->end(),
                 validationErrors.begin(), validationErrors.end());
