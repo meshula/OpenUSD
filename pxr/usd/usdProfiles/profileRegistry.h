@@ -268,9 +268,13 @@ class UsdProfileRegistry : public TfSingleton<UsdProfileRegistry>
     /// Return the union of \c impliesCapabilities declared on \p schemaType
     /// and all of its ancestor types as a set of capability tokens.
     ///
-    /// Implications carry the capability identity. Usage strength should
-    /// be (\c hard / \c soft / \c enhancement) should be recorded in claims
-    /// authored via \c UsdProfilesClaimsAPI.
+    /// Implications carry the capability identity. Usage strength
+    /// (\c hard / \c soft / \c enhancement) is recorded in claims authored via
+    /// \c UsdProfilesClaimsAPI, not on the implication.
+    ///
+    /// A non-array \c impliesCapabilities value is ignored; non-string entries
+    /// are skipped; unknown capability tokens are preserved. Declarations from
+    /// every ancestor type are unioned.
     ///
     /// If \p typeCache is non-null, it is checked first and populated
     /// on misses.

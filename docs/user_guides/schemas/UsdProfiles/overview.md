@@ -340,6 +340,13 @@ the `UsdMtlxFileFormat` type; if the `UsdMtlx` plugin has not been loaded, the
 (usdProfiles_using_claimsapi)=
 ## Using ClaimsAPI
 
+Applying the API schema is optional for metadata access. The getters and
+setters read and write the registered `profiles` metadata on any prim, following
+the same idiom as `UsdClipsAPI`'s clip metadata interface. `Apply()` /
+`CanApply()` control schema presence only; they do not gate the metadata API.
+A non-applied `ClaimsAPI` object is not a valid schema object (`bool` is false),
+but its metadata methods still operate on the wrapped prim.
+
 ### Recording Capability Usages
 
 When a DCC tool saves a prim that uses specific USD features, it records the

@@ -46,6 +46,12 @@ class SdfAssetPath;
 /// It provides two tiers of data, stored as sub-dictionaries within the
 /// prim's registered \c profiles metadata dictionary (analogous to
 /// \c assetInfo):
+///
+/// Applying this API schema is optional for metadata access. The getters and
+/// setters operate on the registered prim metadata on any prim, following the
+/// same idiom as \c UsdClipsAPI. \c Apply() / \c CanApply() control schema
+/// presence only. A non-applied object is not a valid schema object (its
+/// \c bool is false), but its metadata methods still operate on the prim.
 /// 
 /// \section profiles_capability_usage Capability Usage (DCC-authored)
 /// 
@@ -346,10 +352,13 @@ public:
     /// and from every distinct file format among the layers contributing to
     /// those prims' expanded prim indexes (anonymous layers are skipped).
     ///
-    /// The resulting dictionary preserves any per-capability strength the
-    /// user has already authored on this prim via \c SetCapabilityUsage —
-    /// authored entries are taken verbatim. Capabilities that are implied
-    /// but not yet authored default to \c "hard".
+    /// Authored capability usages are aggregated from the root prim and every
+    /// traversed descendant or prototype. When the same capability is
+    /// authored at multiple points, the strongest class wins
+    /// (\c hard > \c soft > \c enhancement). Authored claims outrank an
+    /// implied-only default; capabilities with no authored claim anywhere are
+    /// added at \c "hard". Authored entries that no longer correspond to an
+    /// implied capability survive.
     ///
     /// Returns the merged \c VtDictionary.
     USDPROFILES_API
@@ -362,7 +371,9 @@ public:
     /// applied schemas / used file formats survive the round-trip. Authored
     /// entries that no longer correspond to any implied capability also
     /// survive: callers wanting to prune them must do so explicitly via
-    /// \c SetCapabilityUsages.
+    /// \c SetCapabilityUsages. When the same capability is authored at
+    /// multiple points in the subtree, the strongest class wins
+    /// (\c hard > \c soft > \c enhancement).
     ///
     /// Returns the merged \c VtDictionary that was written.
     USDPROFILES_API

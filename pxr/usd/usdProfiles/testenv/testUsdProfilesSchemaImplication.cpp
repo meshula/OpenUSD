@@ -13,6 +13,7 @@
 #include "pxr/usd/usd/colorSpaceDefinitionAPI.h"
 #include "pxr/usd/usd/schemaRegistry.h"
 #include "pxr/usd/usd/stage.h"
+#include "pxr/usd/usd/references.h"
 #include "pxr/usd/sdf/path.h"
 #include "pxr/base/tf/diagnostic.h"
 #include "pxr/base/tf/token.h"
@@ -352,6 +353,128 @@ TestEndToEndAggregator()
 }
 
 //----------------------------------------------------------------------------
+// TestDescendantAuthoredStrengths
+//
+// Authored strengths on descendants contribute to the root aggregate.
+// Strongest authored class wins: hard > soft > enhancement. Implied-only
+// capabilities default to hard, and authored entries survive even when they
+// are not implied.
+//----------------------------------------------------------------------------
+
+static void
+TestDescendantAuthoredStrengths()
+{
+    // Descendant soft beats the implied-only hard default.
+    {
+        UsdStageRefPtr stage = UsdStage::CreateInMemory();
+        UsdPrim root = stage->DefinePrim(SdfPath("/Root"));
+        UsdPrim leaf = stage->DefinePrim(SdfPath("/Root/Leaf"));
+        TF_AXIOM(UsdColorSpaceAPI::Apply(leaf));
+
+        UsdProfilesClaimsAPI leafClaims = UsdProfilesClaimsAPI::Apply(leaf);
+        leafClaims.SetCapabilityUsage(
+            TfToken("usd.core.colorspace"), UsdProfilesTokens->soft);
+
+        UsdProfilesClaimsAPI claims = UsdProfilesClaimsAPI::Apply(root);
+        VtDictionary merged = claims.PopulateCapabilityUsages();
+        TF_AXIOM(merged["usd.core.colorspace"].Get<TfToken>()
+                 == UsdProfilesTokens->soft);
+    }
+
+    // A descendant hard claim upgrades a root enhancement claim.
+    {
+        UsdStageRefPtr stage = UsdStage::CreateInMemory();
+        UsdPrim root = stage->DefinePrim(SdfPath("/Root"));
+        UsdPrim leaf = stage->DefinePrim(SdfPath("/Root/Leaf"));
+        TF_AXIOM(UsdColorSpaceAPI::Apply(leaf));
+
+        UsdProfilesClaimsAPI rootClaims = UsdProfilesClaimsAPI::Apply(root);
+        rootClaims.SetCapabilityUsage(
+            TfToken("usd.core.colorspace"), UsdProfilesTokens->enhancement);
+
+        UsdProfilesClaimsAPI leafClaims = UsdProfilesClaimsAPI::Apply(leaf);
+        leafClaims.SetCapabilityUsage(
+            TfToken("usd.core.colorspace"), UsdProfilesTokens->hard);
+
+        VtDictionary merged = rootClaims.PopulateCapabilityUsages();
+        TF_AXIOM(merged["usd.core.colorspace"].Get<TfToken>()
+                 == UsdProfilesTokens->hard);
+    }
+
+    // Hard from one sibling wins over soft from another.
+    {
+        UsdStageRefPtr stage = UsdStage::CreateInMemory();
+        UsdPrim root = stage->DefinePrim(SdfPath("/Root"));
+        UsdPrim softLeaf = stage->DefinePrim(SdfPath("/Root/Soft"));
+        UsdPrim hardLeaf = stage->DefinePrim(SdfPath("/Root/Hard"));
+        TF_AXIOM(UsdColorSpaceAPI::Apply(softLeaf));
+        TF_AXIOM(UsdColorSpaceAPI::Apply(hardLeaf));
+
+        UsdProfilesClaimsAPI softClaims =
+            UsdProfilesClaimsAPI::Apply(softLeaf);
+        softClaims.SetCapabilityUsage(
+            TfToken("usd.core.colorspace"), UsdProfilesTokens->soft);
+        UsdProfilesClaimsAPI hardClaims =
+            UsdProfilesClaimsAPI::Apply(hardLeaf);
+        hardClaims.SetCapabilityUsage(
+            TfToken("usd.core.colorspace"), UsdProfilesTokens->hard);
+
+        UsdProfilesClaimsAPI claims = UsdProfilesClaimsAPI::Apply(root);
+        VtDictionary merged = claims.PopulateCapabilityUsages();
+        TF_AXIOM(merged["usd.core.colorspace"].Get<TfToken>()
+                 == UsdProfilesTokens->hard);
+    }
+
+    // Authored entries that are not implied still contribute.
+    {
+        UsdStageRefPtr stage = UsdStage::CreateInMemory();
+        UsdPrim root = stage->DefinePrim(SdfPath("/Root"));
+        UsdPrim leaf = stage->DefinePrim(SdfPath("/Root/Leaf"));
+
+        UsdProfilesClaimsAPI leafClaims = UsdProfilesClaimsAPI::Apply(leaf);
+        leafClaims.SetCapabilityUsage(
+            TfToken("vendor.unknown"), UsdProfilesTokens->soft);
+
+        UsdProfilesClaimsAPI claims = UsdProfilesClaimsAPI::Apply(root);
+        VtDictionary merged = claims.PopulateCapabilityUsages();
+        TF_AXIOM(merged.count("vendor.unknown") == 1);
+        TF_AXIOM(merged["vendor.unknown"].Get<TfToken>()
+                 == UsdProfilesTokens->soft);
+    }
+
+    printf("  TestDescendantAuthoredStrengths passed\n");
+}
+
+//----------------------------------------------------------------------------
+// TestInstanceAggregation
+//
+// Implied capabilities compose through an instance root and its prototype.
+//----------------------------------------------------------------------------
+
+static void
+TestInstanceAggregation()
+{
+    UsdStageRefPtr stage = UsdStage::CreateInMemory();
+
+    UsdPrim asset = stage->DefinePrim(SdfPath("/Asset"));
+    TF_AXIOM(UsdColorSpaceAPI::Apply(asset));
+
+    UsdPrim inst = stage->DefinePrim(SdfPath("/Root/Inst"));
+    inst.GetReferences().AddInternalReference(SdfPath("/Asset"));
+    inst.SetInstanceable(true);
+    TF_AXIOM(inst.IsInstance());
+
+    UsdProfilesClaimsAPI claims =
+        UsdProfilesClaimsAPI::Apply(stage->GetPrimAtPath(SdfPath("/Root")));
+    VtDictionary merged = claims.PopulateCapabilityUsages();
+    TF_AXIOM(merged.count("usd.core.colorspace") == 1);
+    TF_AXIOM(merged["usd.core.colorspace"].Get<TfToken>()
+             == UsdProfilesTokens->hard);
+
+    printf("  TestInstanceAggregation passed\n");
+}
+
+//----------------------------------------------------------------------------
 // main
 //----------------------------------------------------------------------------
 
@@ -367,6 +490,8 @@ main(int argc, char* argv[])
     TestDefaultStrengthIsHard();
     TestAuthoredStrengthsAreRespected();
     TestEndToEndAggregator();
+    TestDescendantAuthoredStrengths();
+    TestInstanceAggregation();
 
     printf("All tests passed\n");
     return 0;

@@ -23,6 +23,12 @@ profile compatibility claims and per-capability usage declarations."""
 prim, stored as sub-dictionaries in the prim's registered `profiles` metadata
 field:
 
+Applying this API schema is optional for metadata access. The getters and
+setters operate on the registered prim metadata on any prim, following the
+same idiom as `UsdClipsAPI`; `Apply()` / `CanApply()` control schema presence
+only. A non-applied object is not a valid schema object (`bool` is false), but
+its metadata methods still operate on the prim.
+
 **Capability usage** (DCC-authored): which USD capabilities this prim relies
 on, each annotated with a degradation class:
 
@@ -36,14 +42,19 @@ Capability usages can be authored manually via `SetCapabilityUsage()`, or
 derived automatically by calling `PopulateCapabilityUsages()`.
 The automatic path does two things in one call:
 
-1. Queries `UsdProfileRegistry::GetSchemaImpliedCapabilities()` for every
-   applied API schema on every descendant prim (including the root) and merges
-   the results using most-conservative-class-wins.
-2. Iterates `stage.GetUsedLayers()`, identifies each layer's file format type,
-   and merges any `impliesCapabilities` declared by that format plugin (via
-   `UsdProfileRegistry::GetFileFormatImpliedCapabilities()`). This ensures that
-   referencing a `.mtlx` layer, for example, automatically contributes
-   `usd.core.mtlx.fileFormat` to the prim's capability usages.
+1. Collects implied capability names from every applied API schema on every
+   descendant prim (including the root), walking each schema's inheritance
+   chain. Implications carry identity only; classes come from authored claims.
+2. Walks the layers contributing to each prim's expanded prim index (skipping
+   anonymous layers), identifies each layer's file format type, and unions any
+   `impliesCapabilities` declared by that format plugin (via
+   `UsdProfileRegistry::GetFileFormatImpliedCapabilities()`).
+
+Authored capability usages from the root and every traversed descendant or
+prototype are merged with strongest-class-wins (`hard` > `soft` >
+`enhancement`). Authored claims outrank an implied-only default; capabilities
+with no authored claim anywhere are added at `hard`. Authored entries that no
+longer correspond to an implied capability survive.
 
 The merged result is written to this prim's `capabilityUsages` metadata.
 This is the recommended approach for pipeline post-processes and DCC save hooks.

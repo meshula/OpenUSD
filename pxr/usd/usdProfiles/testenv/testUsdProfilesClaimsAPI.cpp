@@ -222,6 +222,42 @@ TestProfilesInfoRoundTrip()
 }
 
 //----------------------------------------------------------------------------
+// TestUnappliedAccess
+//
+// The ClaimsAPI schema is a typed convenience over prim metadata, like
+// UsdClipsAPI. Applying the schema is not required to read or write profiles
+// metadata.
+//----------------------------------------------------------------------------
+
+static void
+TestUnappliedAccess()
+{
+    UsdStageRefPtr stage = UsdStage::CreateInMemory();
+    UsdPrim prim = stage->DefinePrim(SdfPath("/Unapplied"));
+    TF_AXIOM(!prim.HasAPI<UsdProfilesClaimsAPI>());
+
+    UsdProfilesClaimsAPI api(prim);
+    TF_AXIOM(api.GetPrim() == prim);
+    api.SetCapabilityUsage(TfToken("usd.geom.mesh"), TfToken("hard"));
+    TF_AXIOM(api.GetCapabilityUsage(TfToken("usd.geom.mesh"))
+             == TfToken("hard"));
+    TF_AXIOM(!prim.HasAPI<UsdProfilesClaimsAPI>());
+
+    VtValue stored;
+    TF_AXIOM(prim.GetMetadata(TfToken("profiles"), &stored));
+    TF_AXIOM(stored.IsHolding<VtDictionary>());
+
+    UsdProfilesClaimsAPI got =
+        UsdProfilesClaimsAPI::Get(stage, SdfPath("/Unapplied"));
+    TF_AXIOM(got.GetPrim() == prim);
+    got.SetProfileCompatible(TfToken("profile.a"));
+    TF_AXIOM(got.GetCompatibleProfiles().size() == 1);
+    TF_AXIOM(!prim.HasAPI<UsdProfilesClaimsAPI>());
+
+    printf("  TestUnappliedAccess passed\n");
+}
+
+//----------------------------------------------------------------------------
 // main
 //----------------------------------------------------------------------------
 
@@ -234,6 +270,7 @@ main(int argc, char* argv[])
     TestCapabilityUsages();
     TestProfileCompatibilityDeclarations();
     TestProfilesInfoRoundTrip();
+    TestUnappliedAccess();
 
     printf("All tests passed\n");
     return 0;

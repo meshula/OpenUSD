@@ -391,6 +391,13 @@ the `UsdMtlxFileFormat` type; if the `UsdMtlx` plugin has not been loaded, the
 (usdProfiles_using_claimsapi)=
 ## Using ClaimsAPI
 
+Applying the API schema is optional for metadata access. The getters and
+setters read and write the registered `profiles` metadata on any prim, following
+the same idiom as `UsdClipsAPI`'s clip metadata interface. `Apply()` /
+`CanApply()` control schema presence only; they do not gate the metadata API.
+A non-applied `ClaimsAPI` object is not a valid schema object (`bool` is false),
+but its metadata methods still operate on the wrapped prim.
+
 ### Recording Capability Usages
 
 When a DCC tool saves a prim that uses specific USD features, it records the
@@ -426,12 +433,21 @@ automatically aggregated. This allows the introduction of some automation -
 instead of manually calling `SetCapabilityUsage` for every capability, one can
 let `PopulateCapabilityUsages()` do the work automatically. It
 traverses the entire namespace rooted at the `ClaimsAPI` prim, inspects every
-applied API schema on every descendant (including the root itself), and merges
-their implied capabilities into a single dictionary, writing each capability at
-the default "hard" strength unless it has already been authored on the prim.The
-result is written to the prim's `capabilityUsages` metadata, preserving any 
-authored strength and filling in undeclared implied capabilities at the default
-`"hard"` strength.
+applied API schema on every descendant (including the root itself), and unions
+their implied capability names. It also walks the layers contributing to each
+prim's expanded prim index (skipping anonymous layers) and unions their file
+format implications.
+
+Authored capability usages from the root and every traversed descendant or
+prototype are aggregated too. When the same capability is authored at multiple
+points, the strongest class wins (`hard` > `soft` > `enhancement`). Authored
+claims outrank the implied-only default; a capability with no authored claim
+anywhere is written at `"hard"`. Authored entries that are not implied survive.
+
+`impliesCapabilities` is read as an array of strings. A non-array value is
+ignored, non-string entries are skipped, and unknown capability tokens are
+preserved — they are written at `"hard"` if not authored, and later resolution
+treats them as `NoPath`.
 
 Note that there's no need to imply anything that does not need reporting. 
 e.g. `UsdCollections` are always available. There is nothing to imply or report.

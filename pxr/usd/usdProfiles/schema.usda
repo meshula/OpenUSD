@@ -36,6 +36,11 @@ class "ClaimsAPI"
     prim's registered \\c profiles metadata dictionary (analogous to
     \\c assetInfo):
 
+    Applying this API schema is optional for metadata access. The getters and
+    setters operate on the registered prim metadata on any prim, following the
+    same idiom as \\c UsdClipsAPI; \\c Apply() / \\c CanApply() control schema
+    presence only.
+
     \\section profiles_capability_usage Capability Usage (DCC-authored)
 
     The \\em capability usage tier records which USD capabilities this prim

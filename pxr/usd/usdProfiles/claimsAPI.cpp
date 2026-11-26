@@ -286,12 +286,60 @@ UsdProfilesClaimsAPI::ClearProfileCompatibility(const TfToken &profile) const
 // IsCompatibleWith
 // ---------------------------------------------------------------------- //
 
+//----------------------------------------------------------------------------
+// Authored usage aggregation
+//----------------------------------------------------------------------------
+
+// Numerical strength of an authored degradation class. Authored claims win
+// over implied-only defaults; among authored claims the strongest class wins:
+// hard > soft > enhancement. Unknown classes are treated as hard for ordering.
+static int
+_UsageStrengthRank(const VtValue& value)
+{
+    TfToken cls;
+    if (value.IsHolding<TfToken>()) {
+        cls = value.UncheckedGet<TfToken>();
+    } else if (value.IsHolding<std::string>()) {
+        cls = TfToken(value.UncheckedGet<std::string>());
+    } else {
+        return 0;
+    }
+
+    if (cls == UsdProfilesTokens->hard) {
+        return 3;
+    }
+    if (cls == UsdProfilesTokens->soft) {
+        return 2;
+    }
+    if (cls == UsdProfilesTokens->enhancement) {
+        return 1;
+    }
+    return 3;
+}
+
+static void
+_MergeAuthoredUsage(VtDictionary* merged, const std::string& capability,
+                    const VtValue& value)
+{
+    auto it = merged->find(capability);
+    if (it == merged->end()) {
+        (*merged)[capability] = value;
+        return;
+    }
+    if (_UsageStrengthRank(value) > _UsageStrengthRank(it->second)) {
+        it->second = value;
+    }
+}
+
 // Collects implied capability names (no strength) from every applied schema on
 // the prim and every distinct file format among the layers contributing to the
 // prim's expanded prim index (anonymous layers are skipped).
+// Also aggregates authored usage strengths from the prim subtree into
+// \p authoredUsages when non-null.
 // Uses std::set internally for dedup across the walk.
 static std::set<TfToken>
-_GatherImpliedCapabilities(const UsdPrim& rootPrim)
+_GatherImpliedCapabilities(const UsdPrim& rootPrim,
+                           VtDictionary* authoredUsages = nullptr)
 {
     std::set<TfToken> implied;
     if (!rootPrim) {
@@ -311,6 +359,13 @@ _GatherImpliedCapabilities(const UsdPrim& rootPrim)
 
     // Helper to inspect a prim and record implied capabilities
     auto inspectPrim = [&](const UsdPrim& subtreeRoot) {
+        if (authoredUsages) {
+            UsdProfilesClaimsAPI claimsApi(subtreeRoot);
+            for (const auto& entry : claimsApi.GetCapabilityUsages()) {
+                _MergeAuthoredUsage(
+                    authoredUsages, entry.first, entry.second);
+            }
+        }
         std::set<TfToken> primCaps =
             UsdProfileRegistry::GetPrimImpliedCapabilities(subtreeRoot, &typeCache);
         implied.insert(primCaps.begin(), primCaps.end());
@@ -356,15 +411,15 @@ UsdProfilesClaimsAPI::ComputeCapabilityUsages() const
         return VtDictionary();
     }
 
-    // Start from whatever the user has already authored on this prim.
-    // Authored strengths are load-bearing: the user has explicitly declared
-    // how the application consumes the capability ("enhancement", "soft", or
-    // "hard"). These survive verbatim.
-    VtDictionary merged = GetCapabilityUsages();
+    // Aggregate authored usages from the root and every traversed descendant
+    // or prototype. Among authored claims, hard > soft > enhancement wins.
+    VtDictionary merged;
+    const std::set<TfToken> implied =
+        _GatherImpliedCapabilities(rootPrim, &merged);
 
-    // Fill in implied capabilities that the user has not declared. Default
-    // strength for an undeclared implication is "hard".
-    for (const TfToken& cap : _GatherImpliedCapabilities(rootPrim)) {
+    // Fill in implied capabilities with no authored claim anywhere. The
+    // default strength for an implied-only capability is "hard".
+    for (const TfToken& cap : implied) {
         const std::string capStr = cap.GetString();
         if (merged.find(capStr) == merged.end()) {
             merged[capStr] = VtValue(UsdProfilesTokens->hard);
