@@ -330,6 +330,11 @@ api.SetCapabilityUsage("usd.geom.hairAndFur", "soft")
 | `soft` | The prim degrades gracefully if the capability is absent. |
 | `enhancement` | Improves quality but its absence is acceptable. |
 
+A class describes what happens when a capability is missing; it does not by
+itself decide whether a profile query passes. See [Degradation classes and
+query policy](#degradation-classes-and-query-policy) under Querying
+Compatibility.
+
 ### Auto-populating Capability Usages from Schema Implications
 
 Schemas may author implications where it is desirable to have capabilities
@@ -433,19 +438,29 @@ for r in results:
 has not been declared compatible via `SetProfileCompatible` or
 `SetProfileCompatibleWithExceptions`, without consulting the registry.
 
-#### Degradation classes are policy input, not query filters
+#### Degradation classes and query policy
 
-`IsCompatibleWith()` is the strict, composition-level check: every authored
-capability usage is required, whether it is `hard`, `soft`, or `enhancement`.
-This is the adversarial framing; it does not silently ignore a capability the
-prim declared it used.
+The degradation class answers a narrow question: *what happens if a consumer
+does not support this capability?* It does not by itself decide whether a
+profile match passes. The Profiles proposal leaves that choice to policy, and
+both readings are valid:
 
-The classes are not dead data. `GetCapabilityUsage()` and
-`GetCapabilityUsages()` expose them so a consumer can implement the
-accommodative policy appropriate to its pipeline — for example, fail on a
-missing `hard` capability but warn on a missing `soft` one and treat a missing
-`enhancement` as informational. `Satisfies()` and `CoversCapabilities()`
-compare capability sets and do not consult classes at all.
+| Framing | Question | Consequence of a missing capability |
+|---|---|---|
+| **Adversarial** (composition-level) | Can this profile consume everything the prim claims? | Any missing capability is a rejection; the class explains why. |
+| **Accommodative** (consumer policy) | What did the prim use, and what can this consumer degrade? | `hard` is a failure; `soft` may warn or substitute; `enhancement` may be informational. |
+
+`IsCompatibleWith()` implements the **strict/adversarial** reading: every
+authored capability usage is required, whether it is `hard`, `soft`, or
+`enhancement`. It does not silently ignore a capability the prim declared it
+used.
+
+The classes remain available through `GetCapabilityUsage()` and
+`GetCapabilityUsages()`. A consumer that wants the accommodative reading can
+use the strict result to find *which* capabilities are missing, then consult
+the usage class to decide whether to reject, warn, substitute, or continue.
+`Satisfies()` and `CoversCapabilities()` operate on capability sets and do not
+consult classes at all.
 
 `results` is cleared at entry, including when the query returns early with
 `NoPath`.
