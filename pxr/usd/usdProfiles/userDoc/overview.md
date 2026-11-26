@@ -337,13 +337,14 @@ caps = UsdProfiles.ProfileRegistry.GetFileFormatImpliedCapabilities(t)
 
 `PopulateCapabilityUsages()` incorporates file format implications
 automatically: after traversing the prim namespace for schema-implied
-capabilities, it iterates `stage.GetUsedLayers()`, identifies each layer's
-file format type, and unions any declared `impliesCapabilities` with the
-schema-derived set. Each implied capability that the user has not already
-declared a strength for is written to the prim's `capabilityUsages` metadata
-at the default strength `"hard"`. Authored entries are preserved verbatim,
-so callers can override the strength of any implied capability by calling
-`SetCapabilityUsage()` before `PopulateCapabilityUsages()`.
+capabilities, it walks the layers contributing to each prim's expanded prim
+index (skipping anonymous layers), identifies each layer's file format type,
+and unions any declared `impliesCapabilities` with the schema-derived set. Each
+implied capability that the user has not already declared a strength for is
+written to the prim's `capabilityUsages` metadata at the default strength
+`"hard"`. Authored entries are preserved verbatim, so callers can override the
+strength of any implied capability by calling `SetCapabilityUsage()` before
+`PopulateCapabilityUsages()`.
 
 Note that `UsdMtlx` must be imported to guarantee that `FindByName` can find 
 the `UsdMtlxFileFormat` type; if the `UsdMtlx` plugin has not been loaded, the

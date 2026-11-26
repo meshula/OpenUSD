@@ -1018,9 +1018,15 @@ UsdProfileRegistry::GetPrimImpliedCapabilities(const UsdPrim& prim,
     }
 
     std::set<TfToken> implied;
-    TypeCapabilityCache* typeCache = cache? &cache->typeCache : nullptr;
-    std::set<SdfLayerRefPtr> unfilteredLayers;
-    std::set<SdfLayerRefPtr> *layerCache = cache? &cache->layerCache : &unfilteredLayers;
+
+    // The caches are optional. When the caller passes null, use local caches
+    // so the file-format path still has somewhere to memoize its work.
+    TypeCapabilityCache localTypeCache;
+    TypeCapabilityCache* typeCache =
+        cache ? &cache->typeCache : &localTypeCache;
+    std::map<SdfLayerRefPtr, TfType> localLayerCache;
+    std::map<SdfLayerRefPtr, TfType>* layerCache =
+        cache ? &cache->layerCache : &localLayerCache;
 
     //---------------------------------------------------------------
     // Gather capabilities implied by this prim's Applied API Schemas
@@ -1071,18 +1077,26 @@ UsdProfileRegistry::GetPrimImpliedCapabilities(const UsdPrim& prim,
             for (SdfLayerRefPtr const &layer: stack->GetLayers()) {
                 // If there was a layer, check it for file formats.
                 if (layer && !layer->IsAnonymous()) {
-                    if (auto [it, inserted] = layerCache->insert(layer); inserted) {
+                    auto [layerIt, inserted] =
+                        layerCache->try_emplace(layer);
+                    if (inserted) {
                         SdfFileFormatConstPtr fmt = layer->GetFileFormat();
                         if (fmt) {
-                            TfType formatType = TfType::Find(*fmt);
-                            if (!formatType.IsUnknown()) {
-                                if (auto [it, inserted] = typeCache->insert({formatType, {}}); inserted) {
-                                    std::set<TfToken> fmtCaps =
-                                        UsdProfileRegistry::GetFileFormatImpliedCapabilities(formatType);
-                                    implied.insert(fmtCaps.begin(), fmtCaps.end());
-                                }
-                            }
+                            layerIt->second = TfType::Find(*fmt);
                         }
+                    }
+
+                    const TfType& formatType = layerIt->second;
+                    if (!formatType.IsUnknown()) {
+                        // Never prime typeCache with an empty set here: the
+                        // implication lookup is what populates it. Skipping
+                        // the insert also ensures every prim sees the format's
+                        // capabilities when a cache is shared across prims.
+                        std::set<TfToken> fmtCaps =
+                            UsdProfileRegistry::
+                                GetFileFormatImpliedCapabilities(
+                                    formatType, typeCache);
+                        implied.insert(fmtCaps.begin(), fmtCaps.end());
                     }
                 }
             }

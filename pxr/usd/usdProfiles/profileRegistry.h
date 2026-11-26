@@ -287,7 +287,10 @@ class UsdProfileRegistry : public TfSingleton<UsdProfileRegistry>
 
     struct PrimCapabilityCache {
         TypeCapabilityCache typeCache;
-        std::set<SdfLayerRefPtr> layerCache;
+
+        // Layer -> resolved file-format TfType. Cached so repeated prims do not
+        // re-resolve the format; the implication itself is cached in typeCache.
+        std::map<SdfLayerRefPtr, TfType> layerCache;
     };
     USDPROFILES_API static
     std::set<TfToken> GetPrimImpliedCapabilities(const UsdPrim& prim,

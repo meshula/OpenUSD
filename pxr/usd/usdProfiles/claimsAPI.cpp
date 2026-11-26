@@ -287,7 +287,8 @@ UsdProfilesClaimsAPI::ClearProfileCompatibility(const TfToken &profile) const
 // ---------------------------------------------------------------------- //
 
 // Collects implied capability names (no strength) from every applied schema on
-// the prim and every distinct file format among the stage's used layers.
+// the prim and every distinct file format among the layers contributing to the
+// prim's expanded prim index (anonymous layers are skipped).
 // Uses std::set internally for dedup across the walk.
 static std::set<TfToken>
 _GatherImpliedCapabilities(const UsdPrim& rootPrim)

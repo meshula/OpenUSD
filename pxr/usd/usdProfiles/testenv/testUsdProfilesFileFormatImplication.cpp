@@ -11,6 +11,7 @@
 #include "pxr/usd/usdProfiles/tokens.h"
 #include "pxr/usd/usd/colorSpaceAPI.h"
 #include "pxr/usd/usd/stage.h"
+#include "pxr/usd/usd/references.h"
 #include "pxr/usd/sdf/layer.h"
 #include "pxr/usd/sdf/path.h"
 #include "pxr/usd/sdf/primSpec.h"
@@ -211,6 +212,104 @@ TestFileFormatAggregation(const std::string& phonyPath)
     printf("  TestFileFormatAggregation passed\n");
 }
 
+//----------------------------------------------------------------------------
+// TestNullCache
+//
+// GetPrimImpliedCapabilities must work without a caller cache. This used to
+// dereference a null type cache for file-backed layers.
+//----------------------------------------------------------------------------
+
+static void
+TestNullCache(const std::string& phonyPath)
+{
+    UsdStageRefPtr stage = UsdStage::CreateInMemory();
+    stage->GetRootLayer()->GetSubLayerPaths().push_back(phonyPath);
+    UsdPrim root = stage->DefinePrim(SdfPath("/Root"));
+
+    const std::set<TfToken> caps =
+        UsdProfileRegistry::GetPrimImpliedCapabilities(root, nullptr);
+    TF_AXIOM(caps.count(TfToken("test.phony.fileformat")));
+
+    printf("  TestNullCache passed\n");
+}
+
+//----------------------------------------------------------------------------
+// TestSharedFormatCache
+//
+// A cache shared across prims must not suppress the second prim's file-format
+// implications. This used to skip the layer and leave an empty type-cache
+// entry behind.
+//----------------------------------------------------------------------------
+
+static void
+TestSharedFormatCache(const std::string& phonyPath)
+{
+    UsdStageRefPtr stage = UsdStage::CreateInMemory();
+    stage->GetRootLayer()->GetSubLayerPaths().push_back(phonyPath);
+    UsdPrim a = stage->DefinePrim(SdfPath("/A"));
+    UsdPrim b = stage->DefinePrim(SdfPath("/B"));
+
+    UsdProfileRegistry::PrimCapabilityCache cache;
+    const std::set<TfToken> capsA =
+        UsdProfileRegistry::GetPrimImpliedCapabilities(a, &cache);
+    const std::set<TfToken> capsB =
+        UsdProfileRegistry::GetPrimImpliedCapabilities(b, &cache);
+
+    TF_AXIOM(capsA.count(TfToken("test.phony.fileformat")));
+    TF_AXIOM(capsB.count(TfToken("test.phony.fileformat")));
+
+    printf("  TestSharedFormatCache passed\n");
+}
+
+//----------------------------------------------------------------------------
+// TestNullCacheNoFormat
+//
+// A file-backed stage whose layers do not imply capabilities must traverse
+// the null-cache path without crashing and without inventing a capability.
+//----------------------------------------------------------------------------
+
+static void
+TestNullCacheNoFormat()
+{
+    UsdStageRefPtr stage = UsdStage::CreateNew("noformat.usda");
+    UsdPrim root = stage->DefinePrim(SdfPath("/Root"));
+
+    const std::set<TfToken> caps =
+        UsdProfileRegistry::GetPrimImpliedCapabilities(root, nullptr);
+    TF_AXIOM(!caps.count(TfToken("test.phony.fileformat")));
+
+    printf("  TestNullCacheNoFormat passed\n");
+}
+
+//----------------------------------------------------------------------------
+// TestReferencedLayerFormat
+//
+// The file-format implication must follow a referenced layer whose own layer
+// stack contains the file-format layer.
+//----------------------------------------------------------------------------
+
+static void
+TestReferencedLayerFormat(const std::string& phonyPath)
+{
+    SdfLayerRefPtr refLayer = SdfLayer::CreateNew("ref-with-phony.usda");
+    TF_AXIOM(refLayer);
+    refLayer->GetSubLayerPaths().push_back(phonyPath);
+    SdfPrimSpec::New(refLayer, "Asset", SdfSpecifierDef);
+    TF_AXIOM(refLayer->Save());
+
+    UsdStageRefPtr stage = UsdStage::CreateInMemory();
+    UsdPrim ref = stage->DefinePrim(SdfPath("/Ref"));
+    ref.GetReferences().AddReference(
+        "ref-with-phony.usda", SdfPath("/Asset"));
+    TF_AXIOM(ref);
+
+    const std::set<TfToken> caps =
+        UsdProfileRegistry::GetPrimImpliedCapabilities(ref, nullptr);
+    TF_AXIOM(caps.count(TfToken("test.phony.fileformat")));
+
+    printf("  TestReferencedLayerFormat passed\n");
+}
+
 int
 main(int argc, char* argv[])
 {
@@ -223,6 +322,10 @@ main(int argc, char* argv[])
     TestPhonyCapabilityGraph();
     TestFileFormatRegistryQuery();
     TestFileFormatAggregation(phonyPath);
+    TestNullCache(phonyPath);
+    TestSharedFormatCache(phonyPath);
+    TestNullCacheNoFormat();
+    TestReferencedLayerFormat(phonyPath);
     printf("All tests passed.\n");
     return 0;
 }

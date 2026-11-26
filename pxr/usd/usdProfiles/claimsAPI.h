@@ -343,7 +343,8 @@ public:
     /// Walks all descendants of the prim this ClaimsAPI is attached to,
     /// collecting implied capabilities from every applied API schema
     /// (including capabilities inherited through the schema type hierarchy)
-    /// and from every distinct file format among the stage's used layers.
+    /// and from every distinct file format among the layers contributing to
+    /// those prims' expanded prim indexes (anonymous layers are skipped).
     ///
     /// The resulting dictionary preserves any per-capability strength the
     /// user has already authored on this prim via \c SetCapabilityUsage —
