@@ -10,7 +10,7 @@
                             "unknownCapabilityKey": true
                         }
                     },
-                    "CapabilityGroups": {
+                    "UnknownGroups": {
                         "Foundation": {"label": "Foundation", "order": 1}
                     },
                     "UnknownSection": {

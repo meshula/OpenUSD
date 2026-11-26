@@ -18,7 +18,10 @@
 PXR_NAMESPACE_OPEN_SCOPE
 
 /// Markdown report of all capabilities and profiles in the registry,
-/// grouped by subgraph tag. Two top-level sections:
+/// grouped by the most specific domain (\c isDomain). Capabilities that
+/// reach no domain fall back to their \c subgraph tag. When several domains
+/// apply, the deepest wins; equal-depth ties use the lexicographically first
+/// token. Two top-level sections:
 ///   ## Profiles
 ///   ## Capabilities
 /// Each entry includes display name, id, docstring, and predecessors
@@ -36,13 +39,15 @@ USDPROFILES_API std::string UsdProfilesMarkdown(
 /// Edges run capability → predecessor; deprecated edges use a dashed link.
 /// Nodes carry a class derived from their style token, and Mermaid
 /// `classDef` lines are emitted from \p styles (or registry styles when
-/// empty). Subgraph tags are emitted as Mermaid `subgraph` clusters.
+/// empty). Domain groups (or subgraph fallbacks) are emitted as Mermaid
+/// `subgraph` clusters.
 USDPROFILES_API std::string UsdProfilesMermaid(
     const std::map<std::string, std::string>& styles);
 
 /// Graphviz DOT representation of the capability DAG. Same edge direction
 /// as the Mermaid form. Profiles get a doubled border; deprecated edges
-/// are dashed. Subgraph tags become \c cluster_<tag> subgraphs.
+/// are dashed. Domain groups (or subgraph fallbacks) become
+/// \c cluster_<tag> subgraphs.
 USDPROFILES_API std::string UsdProfilesDot();
 
 PXR_NAMESPACE_CLOSE_SCOPE

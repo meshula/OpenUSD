@@ -92,8 +92,11 @@ conflict: a valid and a deprecated edge to the same predecessor reports
 `DeprecationConflict`.
 
 Plugin names and paths must still be unique. Core Plug resolves duplicate
-plugin identity before `UsdProfiles` sees the plugin list, so that case is a
-configuration error outside the merge-order guarantee.
+plugin identity before `UsdProfiles` sees the plugin list: a repeated path is
+ignored, and when the same plugin Name appears at different paths the first
+registration wins while discovery order is undefined. Only the winning
+plugin's `Info.Profiles` is merged. Treat duplicate names or paths as a
+configuration error outside the deterministic merge guarantee.
 
 #### Validation and diagnostics
 
@@ -109,13 +112,14 @@ configuration error outside the merge-order guarantee.
 | non-string `name` / `docstring` / `style` / `subgraph` | warning | use the default |
 | non-string style-map value | warning | ignore the style |
 | duplicate capability / style / predecessor | warning | deterministic first-wins or conflict |
-| unknown keys, `CapabilityGroups` | ignored | reserved / forward-compatible |
+| unknown keys, legacy `CapabilityGroups` | ignored | forward-compatible |
 
 Errors reject the offending block or capability; production logs them and
 continues best-effort, while the conformance loader fails. Warnings load with a
 deterministic interpretation. Unknown keys are ignored so plugin metadata can
-evolve; `CapabilityGroups` is reserved for future visualization grouping — the
-supported grouping field is the per-capability `subgraph`.
+evolve. `CapabilityGroups` is no longer a recognized schema key: documentation
+grouping is derived from the most specific `isDomain` ancestor, with the
+per-capability `subgraph` tag as the fallback for capabilities with no domain.
 
 ### Profiles
 

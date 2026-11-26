@@ -8,6 +8,7 @@
 #include "pxr/pxr.h"
 #include "pxr/usd/usdProfiles/profileRegistry.h"
 #include "pxr/usd/usdProfiles/claimsAPI.h"
+#include "pxr/usd/usdProfiles/profilesDocUtils.h"
 #include "pxr/usd/usd/stage.h"
 #include "pxr/usd/usd/references.h"
 #include "pxr/usd/sdf/path.h"
@@ -660,7 +661,7 @@ TestValidationSeverity()
                 TfToken("badstyle")) == 0);
     }
 
-    // Unknown keys and CapabilityGroups are ignored without warnings.
+    // Unknown keys are ignored without warnings.
     {
         std::vector<std::string> errors;
         std::vector<std::string> warnings;
@@ -707,6 +708,55 @@ TestValidationSeverity()
 }
 
 //----------------------------------------------------------------------------
+// TestDomainGrouping
+//
+// Documentation grouping prefers the most specific domain and falls back to
+// the per-capability subgraph tag. This is the replacement for the unused
+// CapabilityGroups metadata.
+//----------------------------------------------------------------------------
+
+static void
+TestDomainGrouping()
+{
+    std::vector<std::string> errors;
+    bool ok = Usd_ProfilesRegistryTestLoadFromFile(
+        "testDomains.json", &errors);
+    TF_AXIOM(ok);
+    TF_AXIOM(errors.empty());
+
+    const std::string mermaid = UsdProfilesMermaid({});
+    TF_AXIOM(mermaid.find("subgraph sg_usd[") != std::string::npos);
+    TF_AXIOM(mermaid.find("subgraph sg_usd_geom[") != std::string::npos);
+    TF_AXIOM(mermaid.find("subgraph sg_yoyodyne[") != std::string::npos);
+    TF_AXIOM(mermaid.find("subgraph sg_yoyodyne_ot_geom[")
+             != std::string::npos);
+    TF_AXIOM(mermaid.find("subgraph sg_Foundation")
+             == std::string::npos);
+
+    // Nodes resolve into their deepest domain bucket.
+    TF_AXIOM(mermaid.find("usd_core_colorspace") != std::string::npos);
+    TF_AXIOM(mermaid.find("usd_geom_mesh") != std::string::npos);
+    TF_AXIOM(mermaid.find("yoyodyne_ot_geom") != std::string::npos);
+
+    const std::string markdown = UsdProfilesMarkdown();
+    TF_AXIOM(markdown.find("### usd\n") != std::string::npos);
+    TF_AXIOM(markdown.find("### usd.geom\n") != std::string::npos);
+
+    const std::string dot = UsdProfilesDot();
+    TF_AXIOM(dot.find("label=\"usd.geom\"") != std::string::npos);
+
+    // Domain-less graphs still use subgraph tags.
+    ok = Usd_ProfilesRegistryTestLoadFromFile("testBasicDAG.json", &errors);
+    TF_AXIOM(ok);
+    TF_AXIOM(errors.empty());
+    const std::string fallback = UsdProfilesMermaid({});
+    TF_AXIOM(fallback.find("subgraph sg_Foundation[") != std::string::npos);
+    TF_AXIOM(fallback.find("subgraph sg_Extensions[") != std::string::npos);
+
+    printf("  TestDomainGrouping passed\n");
+}
+
+//----------------------------------------------------------------------------
 // main
 //----------------------------------------------------------------------------
 
@@ -741,6 +791,9 @@ main(int argc, char* argv[])
 
     Usd_ProfilesRegistryTestClear();
     TestValidationSeverity();
+
+    Usd_ProfilesRegistryTestClear();
+    TestDomainGrouping();
 
     Usd_ProfilesRegistryTestClear();
     printf("All tests passed\n");
