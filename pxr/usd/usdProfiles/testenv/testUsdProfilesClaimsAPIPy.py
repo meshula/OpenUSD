@@ -150,5 +150,71 @@ class TestProfilesInfoRoundTrip(unittest.TestCase):
             "profilesInfo",
             self.api.GetPrim().GetMetadata("customData") or {})
 
+class TestProfilesComposition(unittest.TestCase):
+
+    def test_SublayerStrongestWins(self):
+        sub = Usd.Stage.CreateNew("composition-sub.usda")
+        subPrim = sub.DefinePrim("/Root")
+        subApi = CA.Apply(subPrim)
+        subApi.SetCapabilityUsage("usd.geom.mesh", "soft")
+        subApi.SetProfileCompatibleWithExceptions("profile.x", ["usd.a"])
+        self.assertTrue(sub.GetRootLayer().Save())
+
+        root = Usd.Stage.CreateNew("composition-root.usda")
+        root.GetRootLayer().subLayerPaths.append("composition-sub.usda")
+        rootPrim = root.OverridePrim("/Root")
+        rootApi = CA.Apply(rootPrim)
+        rootApi.SetCapabilityUsage("usd.geom.mesh", "hard")
+        rootApi.SetProfileCompatibleWithExceptions("profile.x", ["usd.b"])
+        self.assertTrue(root.GetRootLayer().Save())
+
+        stage = Usd.Stage.Open("composition-root.usda")
+        api = CA(stage.GetPrimAtPath("/Root"))
+        self.assertEqual(api.GetCapabilityUsage("usd.geom.mesh"), "hard")
+        self.assertEqual(list(api.GetProfileExceptions("profile.x")),
+                         ["usd.b"])
+
+    def test_ReferenceStrongestWins(self):
+        asset = Usd.Stage.CreateNew("composition-asset.usda")
+        assetPrim = asset.DefinePrim("/Asset")
+        assetApi = CA.Apply(assetPrim)
+        assetApi.SetCapabilityUsage("usd.geom.mesh", "soft")
+        assetApi.SetProfileCompatibleWithExceptions("profile.x", ["usd.a"])
+        self.assertTrue(asset.GetRootLayer().Save())
+
+        root = Usd.Stage.CreateNew("composition-reference.usda")
+        rootPrim = root.DefinePrim("/Ref")
+        rootPrim.GetReferences().AddReference(
+            "composition-asset.usda", "/Asset")
+        rootApi = CA.Apply(rootPrim)
+        rootApi.SetCapabilityUsage("usd.geom.mesh", "hard")
+        rootApi.SetProfileCompatibleWithExceptions("profile.x", ["usd.b"])
+        self.assertTrue(root.GetRootLayer().Save())
+
+        stage = Usd.Stage.Open("composition-reference.usda")
+        api = CA(stage.GetPrimAtPath("/Ref"))
+        self.assertEqual(api.GetCapabilityUsage("usd.geom.mesh"), "hard")
+        self.assertEqual(list(api.GetProfileExceptions("profile.x")),
+                         ["usd.b"])
+
+    def test_WrongTypedNestedValues(self):
+        stage, api = _makeApi()
+        api.SetProfilesInfo({
+            "capabilityUsages": "not-a-dictionary",
+            "profileCompatibility": 7,
+        })
+        self.assertEqual(api.GetCapabilityUsages(), {})
+        self.assertEqual(api.GetCompatibleProfiles(), [])
+        self.assertEqual(api.GetProfileExceptions("profile.a"), [])
+
+    def test_UnknownDegradationClassStored(self):
+        stage, api = _makeApi()
+        api.SetCapabilityUsage("usd.geom.mesh", "bogus")
+        self.assertEqual(api.GetCapabilityUsage("usd.geom.mesh"), "bogus")
+        self.assertEqual(
+            api.GetProfilesInfo()["capabilityUsages"]["usd.geom.mesh"],
+            "bogus")
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -239,6 +239,14 @@ TestCycleDetection()
     TF_AXIOM(_StringVectorContains(errors, "cycle"));
     TF_AXIOM(_StringVectorContains(errors, "root"));
 
+    // Isolated cycle with a valid usd root: only the cycle error remains.
+    errors.clear();
+    ok = Usd_ProfilesRegistryTestLoadFromFile(
+        "testCycleIsolated.json", &errors);
+    TF_AXIOM(!ok);
+    TF_AXIOM(_StringVectorContains(errors, "cycle"));
+    TF_AXIOM(!_StringVectorContains(errors, "root"));
+
     printf("  TestCycleDetection passed\n");
 }
 
@@ -255,6 +263,14 @@ TestMissingPredecessor()
     TF_AXIOM(!ok);
     TF_AXIOM(!errors.empty());
     TF_AXIOM(_StringVectorContains(errors, "nonexistent.capability"));
+
+    // Isolated missing predecessor with a valid usd root: no root error.
+    errors.clear();
+    ok = Usd_ProfilesRegistryTestLoadFromFile(
+        "testMissingPredecessorIsolated.json", &errors);
+    TF_AXIOM(!ok);
+    TF_AXIOM(_StringVectorContains(errors, "nonexistent.capability"));
+    TF_AXIOM(!_StringVectorContains(errors, "root"));
 
     printf("  TestMissingPredecessor passed\n");
 }
@@ -276,6 +292,14 @@ TestEmptyGraph()
 
     TF_AXIOM(!UsdProfileRegistry::HasCapability(TfToken("anything")));
     TF_AXIOM(UsdProfileRegistry::GetCapabilityStyles().empty());
+
+    // Empty Capabilities object is a valid no-op.
+    errors.clear();
+    ok = Usd_ProfilesRegistryTestLoadFromFile(
+        "testEmptyCapabilities.json", &errors);
+    TF_AXIOM(ok);
+    TF_AXIOM(errors.empty());
+    TF_AXIOM(UsdProfileRegistry::GetAllCapabilities().empty());
 
     printf("  TestEmptyGraph passed\n");
 }
@@ -318,6 +342,36 @@ TestMultiPluginMerge()
              == TfToken("plugB"));
 
     printf("  TestMultiPluginMerge passed\n");
+}
+
+//----------------------------------------------------------------------------
+// TestRealPluginMerge
+//
+// Self-contained companion of the real usd/usdMtlx plugin metadata: the
+// cross-plugin edge resolves after merge without depending on installed
+// plugins.
+//----------------------------------------------------------------------------
+
+static void
+TestRealPluginMerge()
+{
+    std::vector<std::string> errors;
+    bool ok = Usd_ProfilesRegistryTestLoadFromFile(
+        "testRealPluginMerge.json", &errors);
+    TF_AXIOM(ok);
+    TF_AXIOM(errors.empty());
+
+    TF_AXIOM(UsdProfileRegistry::HasPredecessor(
+        TfToken("usd.mtlx.fileformat"), TfToken("usd.mtlx"))
+        == QS::ValidPath);
+    TF_AXIOM(UsdProfileRegistry::HasPredecessor(
+        TfToken("usd.mtlx.fileformat"), TfToken("usd.core.fileformat"))
+        == QS::ValidPath);
+    TF_AXIOM(UsdProfileRegistry::HasPredecessor(
+        TfToken("usd.mtlx.fileformat"), TfToken("usd"))
+        == QS::ValidPath);
+
+    printf("  TestRealPluginMerge passed\n");
 }
 
 //----------------------------------------------------------------------------
@@ -957,6 +1011,7 @@ main(int argc, char* argv[])
     TestMissingPredecessor();
     TestEmptyGraph();
     TestMultiPluginMerge();
+    TestRealPluginMerge();
     TestClear();
     TestFileNotFound();
     TestTransitivePredecessors();
