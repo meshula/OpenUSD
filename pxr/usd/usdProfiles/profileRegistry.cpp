@@ -306,8 +306,10 @@ bool UsdProfileRegistry::_CapabilityGraph::ValidateEdges(
     return valid;
 }
 
-/// Validate that the graph contains a root node named "usd". Other,
-/// disjunct roots are allowed. Skipped for empty graphs.
+/// Validate that the graph contains a root node named "usd" and that root
+/// names are unique. Other, disjunct roots are allowed. Root identity is the
+/// capability token, so duplicate declarations of the same root name collapse
+/// into one node during merge. Skipped for empty graphs.
 /// Returns true if valid (or empty), false otherwise.
 bool UsdProfileRegistry::_CapabilityGraph::ValidateRoot(
                     std::vector<std::string>* errors) const
@@ -316,21 +318,17 @@ bool UsdProfileRegistry::_CapabilityGraph::ValidateRoot(
         return true;
     }
 
-    std::vector<TfToken> roots;
+    // A set of root names: capability identity is the token, so a repeated
+    // root name cannot create a second root.
+    std::set<TfToken> roots;
     for (const auto& [id, edges] : incomingEdgeMap) {
         if (edges.empty()) {
-            roots.push_back(id);
+            roots.insert(id);
         }
     }
 
     static const TfToken usdRoot("usd");
-    size_t rootsNamedUsd = 0;
-    for (auto root: roots) {
-        if (root == usdRoot) {
-            ++rootsNamedUsd;
-        }
-    }
-    if (rootsNamedUsd != 1) {
+    if (roots.count(usdRoot) != 1) {
         if (errors) {
             std::vector<std::string> rootNames;
             for (const TfToken& r : roots) {

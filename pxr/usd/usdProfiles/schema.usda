@@ -33,7 +33,8 @@ class "ClaimsAPI"
     and per-capability usage declarations.
 
     It provides two tiers of data, stored as sub-dictionaries within the
-    prim's \\c profilesInfo metadata dictionary (analogous to \\c assetInfo):
+    prim's registered \\c profiles metadata dictionary (analogous to
+    \\c assetInfo):
 
     \\section profiles_capability_usage Capability Usage (DCC-authored)
 
@@ -83,10 +84,11 @@ class "ClaimsAPI"
 
     \\section profiles_data_layout Data Layout
 
-    All data lives in the prim-level \\c profilesInfo metadata dictionary:
+    All data lives in the prim-level registered \\c profiles metadata
+    dictionary:
 
     \\code
-    profilesInfo = {
+    profiles = {
         dictionary capabilityUsages = {
             string "usd.geom.mesh"    = "hard"
             string "usd.geom.hairAndFur" = "soft"
@@ -113,6 +115,7 @@ class "ClaimsAPI"
     }
 )
 {
-    # UsdClaimsAPI stores all data in the prim-level metadata dictionary
-    # "profilesInfo".  It has no USD properties (attributes or relationships).
+    # UsdClaimsAPI stores all data in the registered prim-level metadata
+    # dictionary "profiles".  It has no USD properties (attributes or
+    # relationships).
 }

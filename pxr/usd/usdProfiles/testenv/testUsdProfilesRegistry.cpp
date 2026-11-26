@@ -751,9 +751,12 @@ TestVersioningQueries()
 //----------------------------------------------------------------------------
 // TestUsdRoot
 //
-// Verifies that the registry enforces a single root node named "usd":
-//   - A graph with a correctly named "usd" root loads successfully.
-//   - A graph whose root is named something other than "usd" fails validation.
+// Verifies the root rule:
+//   - A graph with a "usd" root loads successfully.
+//   - More than one root may exist, as long as the root names are unique.
+//   - A duplicate root name is one root (identity is the capability token,
+//     so the second declaration is ignored).
+//   - A graph whose only root is not named "usd" fails validation.
 //   - An empty graph passes (nothing to check).
 //----------------------------------------------------------------------------
 
@@ -768,6 +771,38 @@ TestUsdRoot()
         TF_AXIOM(errors.empty());
         TF_AXIOM(UsdProfileRegistry::HasCapability(TfToken("usd")));
         TF_AXIOM(UsdProfileRegistry::GetPredecessors(TfToken("usd")).empty());
+    }
+
+    // Valid: multiple roots with distinct names may coexist.
+    {
+        std::vector<std::string> errors;
+        bool ok = Usd_ProfilesRegistryTestLoadFromFile(
+            "testMultipleRoots.json", &errors);
+        TF_AXIOM(ok);
+        TF_AXIOM(errors.empty());
+        TF_AXIOM(UsdProfileRegistry::HasCapability(TfToken("usd")));
+        TF_AXIOM(UsdProfileRegistry::HasCapability(TfToken("other.root")));
+        TF_AXIOM(UsdProfileRegistry::GetPredecessors(TfToken("usd")).empty());
+        TF_AXIOM(
+            UsdProfileRegistry::GetPredecessors(TfToken("other.root")).empty());
+        TF_AXIOM(UsdProfileRegistry::HasPredecessor(
+            TfToken("other.feature"), TfToken("usd")) == QS::NoPath);
+    }
+
+    // Valid: two plugins declaring the same root name produce one root.
+    {
+        std::vector<std::string> errors;
+        bool ok = Usd_ProfilesRegistryTestLoadFromFile(
+            "testDuplicateRootName.json", &errors);
+        TF_AXIOM(ok);
+        TF_AXIOM(errors.empty());
+        TF_AXIOM(UsdProfileRegistry::GetAllCapabilities().size() == 1);
+        TF_AXIOM(UsdProfileRegistry::HasCapability(TfToken("usd")));
+        TF_AXIOM(UsdProfileRegistry::GetPredecessors(TfToken("usd")).empty());
+        VtDictionary md =
+            UsdProfileRegistry::GetCapabilityMetadata(TfToken("usd"));
+        TF_AXIOM(md.count("name"));
+        TF_AXIOM(md["name"].Get<std::string>() == "USD First");
     }
 
     // Invalid: root is not named "usd"

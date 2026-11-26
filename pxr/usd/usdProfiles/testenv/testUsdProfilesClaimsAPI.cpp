@@ -194,9 +194,22 @@ TestProfilesInfoRoundTrip()
 
     VtDictionary got = api.GetProfilesInfo();
 
-    // GetProfilesInfo() returns the dictionary stored under "profiles",
-    // so "capabilityUsages" is directly a top-level key of 'got'.
+    // GetProfilesInfo() returns the dictionary stored under the registered
+    // top-level "profiles" metadata field, so "capabilityUsages" is directly
+    // a top-level key of 'got'.  customData.profilesInfo is not used.
     TF_AXIOM(got.count("capabilityUsages"));
+
+    VtValue stored;
+    TF_AXIOM(api.GetPrim().GetMetadata(TfToken("profiles"), &stored));
+    TF_AXIOM(stored.IsHolding<VtDictionary>());
+    TF_AXIOM(stored.UncheckedGet<VtDictionary>().count("capabilityUsages"));
+
+    VtValue customData;
+    api.GetPrim().GetMetadata(TfToken("customData"), &customData);
+    if (customData.IsHolding<VtDictionary>()) {
+        TF_AXIOM(!customData.UncheckedGet<VtDictionary>().count(
+            "profilesInfo"));
+    }
 
     const VtValue* val = got.GetValueAtPath("capabilityUsages");
     TF_AXIOM(val && val->IsHolding<VtDictionary>());

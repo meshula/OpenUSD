@@ -44,7 +44,8 @@ class SdfAssetPath;
 /// and per-capability usage declarations.
 /// 
 /// It provides two tiers of data, stored as sub-dictionaries within the
-/// prim's \c profilesInfo metadata dictionary (analogous to \c assetInfo):
+/// prim's registered \c profiles metadata dictionary (analogous to
+/// \c assetInfo):
 /// 
 /// \section profiles_capability_usage Capability Usage (DCC-authored)
 /// 
@@ -94,10 +95,11 @@ class SdfAssetPath;
 /// 
 /// \section profiles_data_layout Data Layout
 /// 
-/// All data lives in the prim-level \c profilesInfo metadata dictionary:
+/// All data lives in the prim-level registered \c profiles metadata
+/// dictionary:
 /// 
 /// \code
-/// profilesInfo = {
+/// profiles = {
 /// dictionary capabilityUsages = {
 /// string "usd.geom.mesh"    = "hard"
 /// string "usd.geom.hairAndFur" = "soft"
@@ -236,8 +238,8 @@ public:
     /// \anchor UsdProfilesClaimsAPI
     /// \name Claims API
     ///
-    /// All profile data is stored in the prim-level \c customData
-    /// dictionary under the key \c profilesInfo, using two sub-dictionaries:
+    /// All profile data is stored in the prim-level registered \c profiles
+    /// metadata dictionary, using two sub-dictionaries:
     ///
     /// - \c capabilityUsages — maps capability token → degradation class string
     ///   (\c "hard", \c "soft", or \c "enhancement"). Written by the DCC.
@@ -251,12 +253,12 @@ public:
     // Raw dictionary access
     // ---------------------------------------------------------------------- //
 
-    /// Returns the composed \c profilesInfo dictionary, or an empty
+    /// Returns the composed \c profiles dictionary, or an empty
     /// dictionary if none has been authored.
     USDPROFILES_API
     VtDictionary GetProfilesInfo() const;
 
-    /// Replaces the entire \c profilesInfo dictionary on the current edit
+    /// Replaces the entire \c profiles dictionary on the current edit
     /// target.
     USDPROFILES_API
     void SetProfilesInfo(const VtDictionary &info) const;
@@ -353,7 +355,7 @@ public:
     VtDictionary ComputeCapabilityUsages() const;
 
     /// Performs ComputeCapabilityUsages() and then writes the merged
-    /// dictionary to this prim's \c profilesInfo:capabilityUsages metadata.
+    /// dictionary to this prim's \c profiles:capabilityUsages metadata.
     ///
     /// Authored entries that name a capability still implied by the prim's
     /// applied schemas / used file formats survive the round-trip. Authored

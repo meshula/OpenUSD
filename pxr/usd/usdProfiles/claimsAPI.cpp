@@ -140,7 +140,7 @@ TF_DEFINE_PRIVATE_TOKENS(
 
 // Append a dynamic leaf token to a static prefix.
 // e.g. _ExtendKey(capabilityUsagesKey, "usd.geom.mesh")
-//      -> "profilesInfo:capabilityUsages:usd.geom.mesh"
+//      -> "profiles:capabilityUsages:usd.geom.mesh"
 static TfToken
 _ExtendKey(const TfToken &prefix, const TfToken &leaf)
 {

@@ -76,7 +76,10 @@ discovers and merges all registered capability data at startup:
 }
 ```
 
-Every capability graph must have exactly one root node named `usd`.
+Every capability graph must contain a root node named `usd`. Other, disjunct
+roots are allowed; for example, a vendor may root its own taxonomy at
+`yoyodyne` alongside `usd`. Root names are unique: a repeated root name is the
+same node, not a second root.
 
 ### Profiles
 
@@ -428,8 +431,8 @@ have a scene loaded.
 (usdProfiles_data_layout)=
 ## Data Layout
 
-All ClaimsAPI data is stored in the prim's `customData` dictionary under the
-key `profilesInfo`, using two sub-dictionaries:
+All ClaimsAPI data is stored in the prim's registered `profiles` metadata
+field, using two sub-dictionaries:
 
 ```{code-block} usda
 def Mesh "Body" (

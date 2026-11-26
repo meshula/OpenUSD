@@ -6,8 +6,8 @@
 # ClaimsAPI
 
 ClaimsAPI attaches two tiers of profile data to a
-prim, stored as sub-dictionaries in the prim's `customData` metadata under the
-key `profilesInfo`:
+prim, stored as sub-dictionaries in the prim's registered `profiles` metadata
+field:
 
 **Capability usage** (DCC-authored): which USD capabilities this prim relies
 on, each annotated with a degradation class:

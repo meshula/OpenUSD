@@ -134,12 +134,21 @@ class TestProfilesInfoRoundTrip(unittest.TestCase):
         got = self.api.GetProfilesInfo()
         self.assertIn("capabilityUsages", got)
 
-def test_SharedStorage(self):
-    self.api.SetCapabilityUsage("usd.geom.mesh", "hard")
-    got = self.api.GetProfilesInfo()
-    self.assertIn("profiles", got)
-    self.assertIn("capabilityUsages", got["profiles"])
-    self.assertEqual(got["profiles"]["capabilityUsages"].get("usd.geom.mesh"), "hard")
+    def test_SharedStorage(self):
+        self.api.SetCapabilityUsage("usd.geom.mesh", "hard")
+        got = self.api.GetProfilesInfo()
+        self.assertIn("capabilityUsages", got)
+        self.assertEqual(
+            got["capabilityUsages"].get("usd.geom.mesh"), "hard")
+
+        # The record lives in the registered top-level "profiles" metadata
+        # field, not customData.profilesInfo.
+        raw = self.api.GetPrim().GetMetadata("profiles")
+        self.assertIsInstance(raw, dict)
+        self.assertIn("capabilityUsages", raw)
+        self.assertNotIn(
+            "profilesInfo",
+            self.api.GetPrim().GetMetadata("customData") or {})
 
 if __name__ == '__main__':
     unittest.main()
