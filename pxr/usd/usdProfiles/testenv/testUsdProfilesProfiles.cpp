@@ -9,10 +9,12 @@
 #include "pxr/usd/usdProfiles/profileRegistry.h"
 #include "pxr/usd/usdProfiles/claimsAPI.h"
 #include "pxr/usd/usd/stage.h"
+#include "pxr/usd/usd/references.h"
 #include "pxr/usd/sdf/path.h"
 #include "pxr/base/tf/diagnostic.h"
 #include "pxr/base/tf/token.h"
 #include "pxr/base/vt/array.h"
+#include "pxr/base/vt/dictionary.h"
 
 #include <cstdio>
 #include <string>
@@ -349,20 +351,43 @@ TestIsCompatibleWith()
     api.SetCapabilityUsage(TfToken("usd.geom.mesh"), TfToken("hard"));
     api.SetCapabilityUsage(TfToken("usd"),           TfToken("hard"));
 
-    // Profile not declared → NoPath without consulting the registry
-    TF_AXIOM(api.IsCompatibleWith(TfToken("profile.25.11")) == QS::NoPath);
+    // Profile not declared → NoPath without consulting the registry, and
+    // any caller-supplied results are cleared.
+    {
+        std::set<CR> results = {
+            {TfToken("stale.cap"), QS::NoPath},
+        };
+        TF_AXIOM(api.IsCompatibleWith(
+            TfToken("profile.25.11"), &results) == QS::NoPath);
+        TF_AXIOM(results.empty());
+    }
 
     // Declare fully compatible; profile.25.11 covers both caps validly
     api.SetProfileCompatible(TfToken("profile.25.11"));
     {
-        std::set<CR> results;
+        std::set<CR> results = {
+            {TfToken("stale.cap"), QS::NoPath},
+        };
         QS status = api.IsCompatibleWith(TfToken("profile.25.11"), &results);
         TF_AXIOM(status == QS::ValidPath);
         TF_AXIOM(results.size() == 2);
+        TF_AXIOM(!_ResultContains(results, TfToken("stale.cap")));
         TF_AXIOM(_ResultContains(results, TfToken("usd.geom.mesh")));
         TF_AXIOM(_ResultContains(results, TfToken("usd")));
         TF_AXIOM(_ResultStatus(results, TfToken("usd.geom.mesh")) == QS::ValidPath);
         TF_AXIOM(_ResultStatus(results, TfToken("usd"))           == QS::ValidPath);
+    }
+
+    // Satisfies uses the same results contract.
+    {
+        std::set<CR> results = {
+            {TfToken("stale.cap"), QS::NoPath},
+        };
+        TF_AXIOM(api.Satisfies(TfToken("usd.geom.mesh"), &results)
+                 == QS::ValidPath);
+        TF_AXIOM(!_ResultContains(results, TfToken("stale.cap")));
+        TF_AXIOM(_ResultContains(results, TfToken("usd.geom.mesh")));
+        TF_AXIOM(_ResultContains(results, TfToken("usd")));
     }
 
     // Declare compatible with profile.26.08 with usd.geom.mesh excepted.
@@ -377,15 +402,182 @@ TestIsCompatibleWith()
         TF_AXIOM(_ResultStatus(results, TfToken("usd.geom.mesh")) == QS::Excepted);
     }
 
-    // Prim with no capability usages: IsCompatibleWith returns NoPath
+    // Prim with no capability usages: IsCompatibleWith returns NoPath and
+    // clears any caller-supplied results.
     {
         UsdPrim empty = stage->DefinePrim(SdfPath("/NoCaps"));
         UsdProfilesClaimsAPI api2 = UsdProfilesClaimsAPI::Apply(empty);
         api2.SetProfileCompatible(TfToken("profile.25.11"));
-        TF_AXIOM(api2.IsCompatibleWith(TfToken("profile.25.11")) == QS::NoPath);
+        std::set<CR> results = {
+            {TfToken("stale.cap"), QS::NoPath},
+        };
+        TF_AXIOM(api2.IsCompatibleWith(TfToken("profile.25.11"), &results)
+                 == QS::NoPath);
+        TF_AXIOM(results.empty());
     }
 
     printf("  TestIsCompatibleWith passed\n");
+}
+
+//----------------------------------------------------------------------------
+// TestSatisfiesCapabilitiesResults
+//
+// SatisfiesCapabilities must clear a caller-supplied results set on every
+// path, including an unknown target.
+//----------------------------------------------------------------------------
+
+static void
+TestSatisfiesCapabilitiesResults()
+{
+    std::vector<std::string> errors;
+    bool ok = Usd_ProfilesRegistryTestLoadFromFile(
+        "testProfileVersions.json", &errors);
+    TF_AXIOM(ok);
+    TF_AXIOM(errors.empty());
+
+    const std::set<TfToken> provided = {
+        TfToken("usd.geom.nurbs"),
+        TfToken("usd.geom.mesh"),
+        TfToken("usd"),
+    };
+
+    {
+        std::set<CR> results = {
+            {TfToken("stale.cap"), QS::NoPath},
+        };
+        QS status = UsdProfileRegistry::SatisfiesCapabilities(
+            TfToken("usd.geom.nurbs"), provided, &results);
+        TF_AXIOM(status == QS::ValidPath);
+        TF_AXIOM(results.size() == 3);
+        TF_AXIOM(!_ResultContains(results, TfToken("stale.cap")));
+        TF_AXIOM(_ResultStatus(results, TfToken("usd.geom.nurbs"))
+                 == QS::ValidPath);
+    }
+
+    {
+        std::set<CR> results = {
+            {TfToken("stale.cap"), QS::NoPath},
+        };
+        QS status = UsdProfileRegistry::SatisfiesCapabilities(
+            TfToken("no.such.target"), provided, &results);
+        TF_AXIOM(status == QS::NoPath);
+        TF_AXIOM(results.empty());
+    }
+
+    printf("  TestSatisfiesCapabilitiesResults passed\n");
+}
+
+//----------------------------------------------------------------------------
+// TestUsageClassPolicy
+//
+// IsCompatibleWith is the strict composition-level check: hard, soft, and
+// enhancement usages are all required. The classes remain readable for a
+// caller implementing an accommodative policy.
+//----------------------------------------------------------------------------
+
+static void
+TestUsageClassPolicy()
+{
+    std::vector<std::string> errors;
+    bool ok = Usd_ProfilesRegistryTestLoadFromFile(
+        "testUsageClasses.json", &errors);
+    TF_AXIOM(ok);
+    TF_AXIOM(errors.empty());
+
+    UsdStageRefPtr stage = UsdStage::CreateInMemory();
+    UsdPrim prim = stage->DefinePrim(SdfPath("/ClassPrim"));
+    UsdProfilesClaimsAPI api = UsdProfilesClaimsAPI::Apply(prim);
+    TF_AXIOM(api);
+
+    api.SetCapabilityUsage(TfToken("usd.hard"), TfToken("hard"));
+    api.SetCapabilityUsage(TfToken("usd.soft"), TfToken("soft"));
+    api.SetCapabilityUsage(
+        TfToken("usd.enhancement"), TfToken("enhancement"));
+    api.SetProfileCompatible(TfToken("profile.basic"));
+
+    TF_AXIOM(api.GetCapabilityUsage(TfToken("usd.hard")) == TfToken("hard"));
+    TF_AXIOM(api.GetCapabilityUsage(TfToken("usd.soft")) == TfToken("soft"));
+    TF_AXIOM(api.GetCapabilityUsage(TfToken("usd.enhancement"))
+             == TfToken("enhancement"));
+
+    std::set<CR> results = {
+        {TfToken("stale.cap"), QS::NoPath},
+    };
+    QS status = api.IsCompatibleWith(TfToken("profile.basic"), &results);
+    TF_AXIOM(status == QS::NoPath);
+    TF_AXIOM(results.size() == 3);
+    TF_AXIOM(!_ResultContains(results, TfToken("stale.cap")));
+    TF_AXIOM(_ResultStatus(results, TfToken("usd.hard")) == QS::ValidPath);
+    TF_AXIOM(_ResultStatus(results, TfToken("usd.soft")) == QS::NoPath);
+    TF_AXIOM(_ResultStatus(results, TfToken("usd.enhancement"))
+             == QS::NoPath);
+
+    // An unknown usage is also required and reported as NoPath.
+    UsdPrim unknown = stage->DefinePrim(SdfPath("/Unknown"));
+    UsdProfilesClaimsAPI apiUnknown = UsdProfilesClaimsAPI::Apply(unknown);
+    apiUnknown.SetCapabilityUsage(TfToken("no.such.cap"), TfToken("soft"));
+    apiUnknown.SetProfileCompatible(TfToken("profile.basic"));
+    results = {{TfToken("stale.cap"), QS::NoPath}};
+    status = apiUnknown.IsCompatibleWith(TfToken("profile.basic"), &results);
+    TF_AXIOM(status == QS::NoPath);
+    TF_AXIOM(_ResultStatus(results, TfToken("no.such.cap")) == QS::NoPath);
+
+    printf("  TestUsageClassPolicy passed\n");
+}
+
+//----------------------------------------------------------------------------
+// TestInstanceQueries
+//
+// ClaimsAPI queries compose through an instance root and an instance proxy.
+// PopulateCapabilityUsages warns and does not write on an instance.
+//----------------------------------------------------------------------------
+
+static void
+TestInstanceQueries()
+{
+    std::vector<std::string> errors;
+    bool ok = Usd_ProfilesRegistryTestLoadFromFile(
+        "testProfileVersions.json", &errors);
+    TF_AXIOM(ok);
+    TF_AXIOM(errors.empty());
+
+    UsdStageRefPtr stage = UsdStage::CreateInMemory();
+
+    UsdPrim ref = stage->DefinePrim(SdfPath("/Ref"));
+    UsdProfilesClaimsAPI refApi = UsdProfilesClaimsAPI::Apply(ref);
+    refApi.SetCapabilityUsage(TfToken("usd.geom.mesh"), TfToken("hard"));
+    refApi.SetCapabilityUsage(TfToken("usd"), TfToken("hard"));
+    refApi.SetProfileCompatible(TfToken("profile.25.11"));
+
+    UsdPrim refChild = stage->DefinePrim(SdfPath("/Ref/Child"));
+    UsdProfilesClaimsAPI childApi = UsdProfilesClaimsAPI::Apply(refChild);
+    childApi.SetCapabilityUsage(TfToken("usd"), TfToken("hard"));
+    childApi.SetProfileCompatible(TfToken("profile.25.11"));
+
+    UsdPrim inst = stage->DefinePrim(SdfPath("/Inst"));
+    inst.GetReferences().AddInternalReference(SdfPath("/Ref"));
+    inst.SetInstanceable(true);
+    TF_AXIOM(inst.IsInstance());
+
+    UsdProfilesClaimsAPI instApi(inst);
+    TF_AXIOM(instApi);
+    TF_AXIOM(instApi.IsCompatibleWith(TfToken("profile.25.11"))
+             == QS::ValidPath);
+
+    UsdPrim proxy = stage->GetPrimAtPath(SdfPath("/Inst/Child"));
+    TF_AXIOM(proxy);
+    UsdProfilesClaimsAPI proxyApi(proxy);
+    TF_AXIOM(proxyApi);
+    TF_AXIOM(proxyApi.IsCompatibleWith(TfToken("profile.25.11"))
+             == QS::ValidPath);
+
+    // Populate computes but refuses to write on an instance root.
+    VtDictionary before = instApi.GetCapabilityUsages();
+    VtDictionary merged = instApi.PopulateCapabilityUsages();
+    TF_AXIOM(!merged.empty());
+    TF_AXIOM(instApi.GetCapabilityUsages() == before);
+
+    printf("  TestInstanceQueries passed\n");
 }
 
 //----------------------------------------------------------------------------
@@ -411,6 +603,15 @@ main(int argc, char* argv[])
 
     Usd_ProfilesRegistryTestClear();
     TestIsCompatibleWith();
+
+    Usd_ProfilesRegistryTestClear();
+    TestSatisfiesCapabilitiesResults();
+
+    Usd_ProfilesRegistryTestClear();
+    TestUsageClassPolicy();
+
+    Usd_ProfilesRegistryTestClear();
+    TestInstanceQueries();
 
     Usd_ProfilesRegistryTestClear();
     printf("All tests passed\n");

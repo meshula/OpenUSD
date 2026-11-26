@@ -191,6 +191,11 @@ class UsdProfileRegistry : public TfSingleton<UsdProfileRegistry>
     /// capability. Each entry's \c capability field holds the \e resolved token
     /// (which may differ from the input if a higher versioned form was found),
     /// and \c status holds that capability's individual \c QueryStatus.
+    /// \p results is cleared at entry, including on early \c NoPath returns.
+    ///
+    /// Degradation classes are not consulted here; \p required is a capability
+    /// set. Callers that need class-sensitive behavior should construct it
+    /// from \c UsdProfilesClaimsAPI::GetCapabilityUsages().
     ///
     /// Returns \c NoPath (with an empty \p results) if \p perspective is
     /// unknown after resolution, or if \p required is empty.
@@ -226,6 +231,10 @@ class UsdProfileRegistry : public TfSingleton<UsdProfileRegistry>
     /// best path from \p target to them (\c ValidPath, \c Deprecated, or
     /// \c DeprecationConflict); \p target itself is reported as \c ValidPath.
     /// Requirements missing from \p provided are reported as \c NoPath.
+    /// \p results is cleared at entry, including on early \c NoPath returns.
+    ///
+    /// This is a capability-set question; degradation classes are not
+    /// consulted. \p provided is the set of capabilities the prim has.
     ///
     /// The aggregate follows the same precedence as \c CoversCapabilities:
     /// \c NoPath > \c DeprecationConflict > \c Deprecated > \c ValidPath.

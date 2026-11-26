@@ -732,6 +732,10 @@ UsdProfileRegistry::SatisfiesCapabilities(
     const std::set<TfToken>& provided,
     std::set<CapabilityResult>* results)
 {
+    if (results) {
+        results->clear();
+    }
+
     TfToken resolvedTarget = ResolveCapability(target);
     if (resolvedTarget.IsEmpty()) {
         return QueryStatus::NoPath;

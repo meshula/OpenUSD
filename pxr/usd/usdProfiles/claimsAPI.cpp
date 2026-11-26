@@ -398,6 +398,10 @@ UsdProfilesClaimsAPI::IsCompatibleWith(
     std::set<UsdProfileRegistry::CapabilityResult> *results,
     bool allowExceptions) const
 {
+    if (results) {
+        results->clear();
+    }
+
     // A compatibility entry must exist for this profile.
     VtDictionary compat;
     if (!_GetProfilesInfoByKey(

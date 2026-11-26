@@ -379,7 +379,16 @@ public:
     ///   \p excepted
     ///
     /// If \p results is non-null it is populated with per-capability detail,
-    /// following the same contract as \c CoversCapabilities.
+    /// following the same contract as \c CoversCapabilities. It is cleared at
+    /// entry, including on early \c NoPath returns.
+    ///
+    /// Every authored capability usage is treated as required, regardless of
+    /// its degradation class. \c "hard", \c "soft", and \c "enhancement" are
+    /// policy data for the caller: they are available through
+    /// \c GetCapabilityUsage() / \c GetCapabilityUsages(). An accommodative
+    /// consumer can inspect them and choose to warn, degrade, or continue when
+    /// a soft or enhancement capability is missing; this strict query does not
+    /// make that policy choice.
     ///
     /// By default a stored exception does not excuse a capability. A prim
     /// is not compatible with \p profile while it uses anything the profile
@@ -410,7 +419,10 @@ public:
     /// tokens from \c GetCapabilityUsages() as \p provided.
     ///
     /// If \p results is non-null it is populated with per-requirement detail;
-    /// missing requirements are reported as \c NoPath.
+    /// missing requirements are reported as \c NoPath. It is cleared at entry.
+    ///
+    /// This compares capability tokens as a set; degradation classes are not
+    /// consulted.
     USDPROFILES_API
     UsdProfileRegistry::QueryStatus Satisfies(
         const TfToken &target,

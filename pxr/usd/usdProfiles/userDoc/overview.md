@@ -478,6 +478,23 @@ for r in results:
 has not been declared compatible via `SetProfileCompatible` or
 `SetProfileCompatibleWithExceptions`, without consulting the registry.
 
+#### Degradation classes are policy input, not query filters
+
+`IsCompatibleWith()` is the strict, composition-level check: every authored
+capability usage is required, whether it is `hard`, `soft`, or `enhancement`.
+This is the adversarial framing; it does not silently ignore a capability the
+prim declared it used.
+
+The classes are not dead data. `GetCapabilityUsage()` and
+`GetCapabilityUsages()` expose them so a consumer can implement the
+accommodative policy appropriate to its pipeline — for example, fail on a
+missing `hard` capability but warn on a missing `soft` one and treat a missing
+`enhancement` as informational. `Satisfies()` and `CoversCapabilities()`
+compare capability sets and do not consult classes at all.
+
+`results` is cleared at entry, including when the query returns early with
+`NoPath`.
+
 ```{admonition} Querying Without a Stage
 :class: note
 

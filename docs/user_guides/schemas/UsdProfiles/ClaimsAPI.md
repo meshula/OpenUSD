@@ -64,6 +64,13 @@ if status == PR.QueryStatus.ValidPath:
     print("fully compatible")
 ```
 
+Every authored capability usage is required, regardless of its degradation
+class (`hard`, `soft`, or `enhancement`). The classes are policy data for the
+caller and are available through `GetCapabilityUsage()` and
+`GetCapabilityUsages()`; `Satisfies()` and `CoversCapabilities()` compare
+capability sets without consulting classes. The `results` set is cleared at
+entry, including on early `NoPath` returns.
+
 For bulk raw access, use `GetProfilesInfo()` / `SetProfilesInfo()`.
 
 ```{contents}

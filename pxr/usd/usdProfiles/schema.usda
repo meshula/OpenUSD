@@ -79,6 +79,13 @@ class "ClaimsAPI"
     \\c UsdProfileRegistry::CoversCapabilities() under the hood, passing the
     stored exception set, and returns the aggregate \\c QueryStatus.
 
+    Every authored capability usage is required, regardless of its degradation
+    class (\\c hard, \\c soft, or \\c enhancement). The classes are policy data
+    for the caller and are available through \\c GetCapabilityUsage() and
+    \\c GetCapabilityUsages(); \\c Satisfies() and \\c CoversCapabilities()
+    compare capability sets without consulting classes. The \\p results set is
+    cleared at entry, including on early \\c NoPath returns.
+
     For bulk access, \\c GetProfilesInfo() / \\c SetProfilesInfo() expose the
     raw \\c VtDictionary so callers can read or write the full record at once.
 
