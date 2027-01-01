@@ -25,6 +25,9 @@ HdStDynamicUvTextureObject::HdStDynamicUvTextureObject(
 
 HdStDynamicUvTextureObject::~HdStDynamicUvTextureObject()
 {
+    if (HdStDynamicUvTextureImplementation * const impl = _GetImpl()) {
+        impl->OnTextureObjectDestroyed(this);
+    }
     _DestroyTexture();
 }
 

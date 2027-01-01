@@ -97,6 +97,20 @@ public:
     HDST_API
     bool IsValid() const override;
 
+    /// Access to the owning resource registry / Hgi for plugin implementations
+    /// that need backend/GPU work (e.g. external texture import or GPU
+    /// synchronization).
+    ///
+    /// The returned pointers are borrowed, non-owning references valid while
+    /// this texture object is alive and attached to its resource registry.
+    /// Typical call sites are HdStDynamicUvTextureImplementation::Load/Commit
+    /// and OnTextureObjectDestroyed; follow the same threading rules as those
+    /// callbacks and do not retain the pointers beyond the texture lifetime.
+    HdStResourceRegistry *GetResourceRegistry() const {
+        return _GetResourceRegistry();
+    }
+    Hgi *GetHgi() const { return _GetHgi(); }
+
 protected:
     HDST_API
     void _Load() override;

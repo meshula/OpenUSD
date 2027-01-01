@@ -12,6 +12,7 @@
 #include "pxr/imaging/hdSt/textureObject.h"
 #include "pxr/imaging/hdSt/udimTextureObject.h"
 #include "pxr/imaging/hdSt/dynamicUvTextureObject.h"
+#include "pxr/imaging/hdSt/dynamicUvTextureImplementation.h"
 #include "pxr/imaging/hdSt/subtextureIdentifier.h"
 #include "pxr/imaging/hdSt/textureIdentifier.h"
 #include "pxr/imaging/hf/perfLog.h"
@@ -235,6 +236,35 @@ HdSt_TextureObjectRegistry::Commit()
 
     // Also record all textures explicitly marked dirty.
     _Uniquify(_dirtyTextures, &result);
+
+    // Poll dynamic UV textures for content/readiness-driven updates. This is
+    // deliberately not an unconditional always-dirty pass: each
+    // HdStDynamicUvTextureImplementation decides via PollForUpdate() whether
+    // this cycle needs Load()/Commit() (e.g. a new content generation became
+    // ready or a visible fallback transition occurred). Implementations that
+    // do not opt in inherit the default false and keep stock behavior: only
+    // textures marked dirty through usual allocation/mark-dirty paths load or
+    // commit. PollForUpdate is non-blocking and runs on the render thread.
+    for (const auto &entry : _textureObjectRegistry) {
+        const HdStTextureObjectSharedPtr &textureObject = entry.second.value;
+        if (!textureObject) {
+            continue;
+        }
+        if (HdStDynamicUvTextureObject * const dynamicObject =
+                dynamic_cast<HdStDynamicUvTextureObject *>(textureObject.get())) {
+            const HdStSubtextureIdentifier * const subId =
+                dynamicObject->GetTextureIdentifier().GetSubtextureIdentifier();
+            if (const auto *dynamicSub =
+                    dynamic_cast<const HdStDynamicUvSubtextureIdentifier *>(subId)) {
+                if (HdStDynamicUvTextureImplementation * const impl =
+                        dynamicSub->GetTextureImplementation()) {
+                    if (impl->PollForUpdate(dynamicObject)) {
+                        result.insert(textureObject);
+                    }
+                }
+            }
+        }
+    }
 
     {
         TRACE_FUNCTION_SCOPE("Loading textures");

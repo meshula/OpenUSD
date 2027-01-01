@@ -73,6 +73,7 @@ using HgiComputePipelineSharedPtr =
     std::shared_ptr<HgiComputePipelineHandle>;
 
 class HdStTextureIdentifier;
+class HdStDynamicTextureResolver;
 class HdSamplerParameters;
 class HdStStagingBuffer;
 
@@ -131,6 +132,23 @@ public:
     /// Returns Hgi used to create/destroy GPU resources.
     HDST_API
     Hgi* GetHgi();
+
+    /// Install or replace the optional session-scoped dynamic/streaming
+    /// texture resolver.
+    ///
+    /// The resolver is owned by this registry (shared_ptr) and is queried by
+    /// hdSt's material network processing and commit path for the lifetime of
+    /// this session. It defaults to null; when null, all texture resolution
+    /// and update behavior is identical to stock hdSt. Set this before
+    /// rendering/commits begin; pass nullptr or an empty shared_ptr to remove
+    /// it. GetDynamicTextureResolver returns a non-owning pointer valid until
+    /// the next setter call/destruction.
+    HDST_API
+    void SetDynamicTextureResolver(
+        std::shared_ptr<HdStDynamicTextureResolver> resolver);
+    HdStDynamicTextureResolver* GetDynamicTextureResolver() const {
+        return _dynamicTextureResolver.get();
+    }
 
     /// ------------------------------------------------------------------------
     /// Texture allocation API
@@ -747,6 +765,8 @@ private:
     std::unique_ptr<HdStStagingBuffer> _stagingBuffer;
 
     HdStRenderBufferPool _renderBufferPool;
+
+    std::shared_ptr<HdStDynamicTextureResolver> _dynamicTextureResolver;
 };
 
 

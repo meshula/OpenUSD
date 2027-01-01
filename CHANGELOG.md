@@ -6,6 +6,16 @@
 
 - Deprecated support for legacy TBB (all versions prior to oneTBB 2021.1)
 
+### Hydra
+
+- Added an optional, session-scoped `HdStDynamicTextureResolver` extension
+  point (`HdStResourceRegistry::SetDynamicTextureResolver`) for resolving
+  material texture paths to dynamic `HdStDynamicUvTextureImplementation`
+  sources, plus defaulted `PollForUpdate`/`OnTextureObjectDestroyed` lifecycle
+  hooks and resource/Hgi accessors on `HdStDynamicUvTextureObject`. Existing
+  static UV/UDIM/Ptex and dynamic UV texture behavior is unchanged when no
+  resolver is installed or claims a path.
+
 ## [26.11.1] - 2026-10-21
 
 - Fixed a GPU memory issue.

@@ -13,6 +13,7 @@
 #include "pxr/imaging/hdSt/interleavedMemoryManager.h"
 #include "pxr/imaging/hdSt/renderPassShader.h"
 #include "pxr/imaging/hdSt/resourceRegistry.h"
+#include "pxr/imaging/hdSt/dynamicTextureResolver.h"
 #include "pxr/imaging/hdSt/stagingBuffer.h"
 #include "pxr/imaging/hdSt/vboMemoryManager.h"
 #include "pxr/imaging/hdSt/vboSimpleMemoryManager.h"
@@ -140,6 +141,13 @@ HdStResourceRegistry::HdStResourceRegistry(Hgi * const hgi)
     , _textureHandleRegistry(std::make_unique<HdSt_TextureHandleRegistry>(this))
     , _stagingBuffer(std::make_unique<HdStStagingBuffer>(this))
 {
+}
+
+void
+HdStResourceRegistry::SetDynamicTextureResolver(
+    std::shared_ptr<HdStDynamicTextureResolver> resolver)
+{
+    _dynamicTextureResolver = std::move(resolver);
 }
 
 HdStResourceRegistry::~HdStResourceRegistry()

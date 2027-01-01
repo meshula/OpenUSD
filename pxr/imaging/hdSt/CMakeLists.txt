@@ -149,6 +149,7 @@ pxr_library(hdSt
     PUBLIC_HEADERS
         api.h
         dynamicUvTextureImplementation.h
+        dynamicTextureResolver.h
         enums.h
 
     PRIVATE_HEADERS

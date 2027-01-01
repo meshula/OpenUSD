@@ -8,6 +8,7 @@
 #include "pxr/imaging/hdSt/materialNetwork.h"
 #include "pxr/imaging/hdSt/materialParam.h"
 #include "pxr/imaging/hdSt/resourceRegistry.h"
+#include "pxr/imaging/hdSt/dynamicTextureResolver.h"
 #include "pxr/imaging/hdSt/subtextureIdentifier.h"
 #include "pxr/imaging/hdSt/tokens.h"
 
@@ -657,7 +658,8 @@ _MakeMaterialParamsForTexture(
     SdfPathSet* visitedNodes,
     HdSt_MaterialParamVector *params,
     HdStMaterialNetwork::TextureDescriptorVector *textureDescriptors,
-    TfToken const& materialTag)
+    TfToken const& materialTag,
+    HdStResourceRegistry *resourceRegistry)
 {
     if (visitedNodes->find(nodePath) != visitedNodes->end()) return;
 
@@ -750,20 +752,39 @@ _MakeMaterialParamsForTexture(
             } else if (v.IsHolding<std::string>() ||
                        v.IsHolding<SdfAssetPath>()) {
                 const std::string filePath = _ResolveAssetPath(v);
+                const VtValue fallback = _GetFallbackForNode(node, sdrNode, outputName);
 
-                if (HdStIsSupportedUdimTexture(filePath)) {
-                    texParam.textureType = HdStTextureType::Udim;
+                // Optional extension point: let a session resolver claim the
+                // file path before stock static dispatch. When no resolver is
+                // installed, or the resolver returns false, execution below
+                // follows the exact stock UV/UDIM/Ptex/fallback path.
+                bool resolvedDynamic = false;
+                if (HdStDynamicTextureResolver *resolver =
+                        resourceRegistry ? resourceRegistry->GetDynamicTextureResolver()
+                                         : nullptr) {
+                    HdStTextureIdentifier dynamicId;
+                    if (resolver->ResolveTextureIdentifier(
+                            filePath, fallback, &dynamicId)) {
+                        textureId = dynamicId;
+                        useTexturePrimToFindTexture = false;
+                        resolvedDynamic = true;
+                    }
                 }
-                
-                useTexturePrimToFindTexture = false;
-                textureId = HdStTextureIdentifier(
-                    TfToken(filePath),
-                    _GetSubtextureIdentifier(
-                        texParam.textureType, 
-                        node.nodeTypeId, 
-                        premultiplyTexture,
-                        sourceColorSpace),
-                        _GetFallbackForNode(node, sdrNode, outputName));
+
+                if (!resolvedDynamic) {
+                    if (HdStIsSupportedUdimTexture(filePath)) {
+                        texParam.textureType = HdStTextureType::Udim;
+                    }
+                    useTexturePrimToFindTexture = false;
+                    textureId = HdStTextureIdentifier(
+                        TfToken(filePath),
+                        _GetSubtextureIdentifier(
+                            texParam.textureType,
+                            node.nodeTypeId,
+                            premultiplyTexture,
+                            sourceColorSpace),
+                            fallback);
+                }
             // If the file attribute is an SdfPath, interpret it as path
             // to a prim holding the texture resource (e.g., a render buffer).
             } else if (v.IsHolding<SdfPath>()) {
@@ -981,7 +1002,8 @@ _MakeParamsForInputParameter(
     SdfPathSet* visitedNodes,
     HdSt_MaterialParamVector *params,
     HdStMaterialNetwork::TextureDescriptorVector *textureDescriptors,
-    TfToken const& materialTag)
+    TfToken const& materialTag,
+    HdStResourceRegistry *resourceRegistry)
 {
     SdrRegistry& shaderReg = SdrRegistry::GetInstance();
 
@@ -1022,7 +1044,8 @@ _MakeParamsForInputParameter(
                             visitedNodes,
                             params,
                             textureDescriptors,
-                            materialTag);
+                            materialTag,
+                            resourceRegistry);
                         return;
                     } else if (sdrRole == SdrNodeRole->Primvar) {
                         _MakeMaterialParamsForPrimvarReader(
@@ -1070,7 +1093,8 @@ _GatherMaterialParams(
     HdMaterialNode2 const& node,
     HdSt_MaterialParamVector *params,
     HdStMaterialNetwork::TextureDescriptorVector *textureDescriptors,
-    TfToken const& materialTag)
+    TfToken const& materialTag,
+    HdStResourceRegistry *resourceRegistry)
 {
     HD_TRACE_FUNCTION();
 
@@ -1094,7 +1118,7 @@ _GatherMaterialParams(
         for (TfToken const& inputName : sdrNode->GetShaderInputNames()) {
             _MakeParamsForInputParameter(
                 network, node, inputName, &visitedNodes,
-                params, textureDescriptors, materialTag);
+                params, textureDescriptors, materialTag, resourceRegistry);
         }
     } else {
         TF_WARN("Unrecognized node: %s", node.nodeTypeId.GetText());
@@ -1203,7 +1227,7 @@ HdStMaterialNetwork::ProcessMaterialNetwork(
                 _materialTag = _GetMaterialTag(_materialMetadata, *surfTerminal);
                 _GatherMaterialParams(surfaceNetwork, *surfTerminal,
                                       &_materialParams, &_textureDescriptors, 
-                                      _materialTag);
+                                      _materialTag, resourceRegistry);
 
                 // OSL networks have a displacement network in hdNetworkMap
                 // under terminal: HdMaterialTerminalTokens->displacement.

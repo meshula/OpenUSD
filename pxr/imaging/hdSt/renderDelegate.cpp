@@ -25,6 +25,7 @@
 #include "pxr/imaging/hdSt/renderPass.h"
 #include "pxr/imaging/hdSt/renderPassState.h"
 #include "pxr/imaging/hdSt/renderParam.h"
+#include "pxr/imaging/hdSt/dynamicTextureResolver.h"
 #include "pxr/imaging/hdSt/resourceRegistry.h"
 #include "pxr/imaging/hdSt/sphere.h"
 #include "pxr/imaging/hdSt/tokens.h"
@@ -600,6 +601,15 @@ HdStRenderDelegate::CommitResources(HdChangeTracker *tracker)
     //     1) Execute compute as needed for normals, tessellation, etc.
     //     2) Commit resources to the GPU.
     //     3) Update any scene-level acceleration structures.
+
+    // Optional session resolver hook: allow non-blocking per-frame
+    // preparation (e.g. prefetch/preroll or updating the current target time)
+    // before texture commit processing polls dynamic textures. No-op when no
+    // resolver is installed.
+    if (HdStDynamicTextureResolver *resolver =
+            _resourceRegistry->GetDynamicTextureResolver()) {
+        resolver->PrepareFrame();
+    }
 
     // Commit all pending source data.
     _resourceRegistry->Commit();
