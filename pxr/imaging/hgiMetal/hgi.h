@@ -15,6 +15,7 @@
 #include "pxr/imaging/hgi/tokens.h"
 
 #import <Metal/Metal.h>
+#import <IOSurface/IOSurface.h>
 #include <stack>
 
 PXR_NAMESPACE_OPEN_SCOPE
@@ -64,6 +65,16 @@ public:
 
     HGIMETAL_API
     void DestroyTextureView(HgiTextureViewHandle* viewHandle) override;
+
+    /// Wraps an existing IOSurface plane as an HgiTextureHandle with zero
+    /// copy (newTextureWithDescriptor:iosurface:plane:). desc.initialData is
+    /// ignored; the caller must keep the surface alive while the texture is
+    /// sampled. Returned handle is destroyed via DestroyTexture.
+    HGIMETAL_API
+    HgiTextureHandle CreateTextureFromIOSurface(
+        HgiTextureDesc const & desc,
+        IOSurfaceRef ioSurface,
+        size_t plane = 0);
 
     HGIMETAL_API
     HgiSamplerHandle CreateSampler(HgiSamplerDesc const & desc) override;

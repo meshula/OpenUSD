@@ -258,6 +258,46 @@ HgiMetalTexture::HgiMetalTexture(HgiMetal *hgi, HgiTextureViewDesc const & desc)
     _descriptor.mipLevels = desc.mipLevels;
 }
 
+HgiMetalTexture::HgiMetalTexture(
+    HgiMetal *hgi,
+    HgiTextureDesc const & desc,
+    IOSurfaceRef ioSurface,
+    size_t plane)
+    : HgiTexture(desc)
+    , _textureId(nil)
+{
+    MTLPixelFormat mtlFormat = HgiMetalConversions::GetPixelFormat(
+        desc.format, desc.usage);
+
+    MTLTextureUsage usage = MTLTextureUsageShaderRead;
+    if (desc.usage & HgiTextureUsageBitsShaderWrite) {
+        usage |= MTLTextureUsageShaderWrite;
+    }
+    if (desc.usage &
+        (HgiTextureUsageBitsColorTarget | HgiTextureUsageBitsDepthTarget)) {
+        usage |= MTLTextureUsageRenderTarget;
+    }
+
+    MTLTextureDescriptor* texDesc =
+        [MTLTextureDescriptor
+         texture2DDescriptorWithPixelFormat:mtlFormat
+                                      width:desc.dimensions[0]
+                                     height:desc.dimensions[1]
+                                  mipmapped:NO];
+    texDesc.usage = usage;
+    texDesc.mipmapLevelCount = 1;
+    texDesc.arrayLength = 1;
+    texDesc.textureType = MTLTextureType2D;
+    texDesc.resourceOptions = MTLResourceStorageModeShared;
+
+    _textureId = [hgi->GetPrimaryDevice()
+                  newTextureWithDescriptor:texDesc
+                                 iosurface:ioSurface
+                                     plane:plane];
+
+    HGIMETAL_DEBUG_LABEL(_textureId, _descriptor.debugName.c_str());
+}
+
 HgiMetalTexture::~HgiMetalTexture()
 {
     if (_textureId != nil) {

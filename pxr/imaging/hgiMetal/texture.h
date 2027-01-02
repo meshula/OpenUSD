@@ -8,6 +8,7 @@
 #define PXR_IMAGING_HGI_METAL_TEXTURE_H
 
 #include <Metal/Metal.h>
+#include <IOSurface/IOSurface.h>
 
 #include "pxr/pxr.h"
 #include "pxr/imaging/hgiMetal/api.h"
@@ -55,6 +56,15 @@ protected:
     HGIMETAL_API
     HgiMetalTexture(HgiMetal *hgi,
                     HgiTextureViewDesc const & desc);
+
+    /// Wraps an existing IOSurface plane as a texture without allocating new
+    /// Metal storage or copying pixels. The caller keeps the surface alive
+    /// for as long as the texture is read.
+    HGIMETAL_API
+    HgiMetalTexture(HgiMetal *hgi,
+                    HgiTextureDesc const & desc,
+                    IOSurfaceRef ioSurface,
+                    size_t plane);
     
 private:
     HgiMetalTexture() = delete;

@@ -203,6 +203,16 @@ HgiMetal::_CreateTexture(HgiTextureDesc const & desc)
     return HgiTextureHandle(new HgiMetalTexture(this, desc), GetUniqueId());
 }
 
+HgiTextureHandle
+HgiMetal::CreateTextureFromIOSurface(
+    HgiTextureDesc const & desc,
+    IOSurfaceRef ioSurface,
+    size_t plane)
+{
+    return HgiTextureHandle(
+        new HgiMetalTexture(this, desc, ioSurface, plane), GetUniqueId());
+}
+
 void
 HgiMetal::DestroyTexture(HgiTextureHandle* texHandle)
 {
