@@ -1,0 +1,31 @@
+{
+    "Plugins": [
+        {
+            "Info": {
+                "Types": {
+                    "HdDynamicTextureProbeSceneIndexPlugin": {
+                        "bases": [
+                            "HdSceneIndexPlugin"
+                        ],
+                        "loadWithRenderer": "GL",
+                        "priority": 0,
+                        "displayName": "Dynamic texture contract probe (passthrough scene-index plugin)."
+                    },
+                    "HdDynamicTextureHostSceneIndexPlugin": {
+                        "bases": [
+                            "HdSceneIndexPlugin"
+                        ],
+                        "loadWithRenderer": "GL",
+                        "priority": 0,
+                        "displayName": "Dynamic texture host: forwards HdSceneGlobals stage time to dynamic texture sessions."
+                    }
+                }
+            },
+            "LibraryPath": "../@DYNTEX_PLUGIN_NAME@@CMAKE_SHARED_LIBRARY_SUFFIX@",
+            "Name": "@DYNTEX_PLUGIN_NAME@",
+            "ResourcePath": "resources",
+            "Root": "..",
+            "Type": "library"
+        }
+    ]
+}

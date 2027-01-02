@@ -1,0 +1,11 @@
+--- /tmp/backPlateSurface.glslfx.orig	2027-01-01 18:25:12
++++ pxr/imaging/hdSt/shaders/backPlateSurface.glslfx	2027-01-01 18:25:12
+@@ -49,7 +49,7 @@
+ {
+     // Displaces vertices along a mesh while leaving them connected
+     float displacement = 
+-        HdTextureLod_displacement(HdGetCoord_displacement(index), 0.0).r;
++        HdTextureLod_displacement(HdGetCoord_displacement(index), 0.0);
+     displacement = (displacement - HdGetScalar_depthMinOffset())
+             * HdGetScalar_depthNormalizingFactor()
+             + HdGetScalar_depthCameraSpaceOffset();

@@ -1,0 +1,65 @@
+project p-dyntex "Dynamic texture contract for Storm (streaming, zero-copy, readiness/preroll)"
+
+phase p-dyntex ph-frame "Frame: fork inventory, requirements, stock hdSt baseline"
+phase p-dyntex ph-contract "Contract: API, readiness/scheduler semantics, HdSt integration map"
+phase p-dyntex ph-proto "Prototype: contract headers, scheduler, synthetic providers, HdSt wiring"
+phase p-dyntex ph-video "Video: Metal/VideoToolbox zero-copy provider and Storm playback"
+phase p-dyntex ph-big-picture "Big picture: fork depth/alpha/backplate and generalized providers"
+
+task --prio high --role author ph-frame t-frame-fork-inventory "Inventory fork video/backplate core changes vs stock hdSt 0.27.2"
+task --prio high --role inceptor ph-frame t-frame-requirements "Define requirements and scenario matrix for streaming/dynamic textures"
+task --prio high --role author ph-frame t-frame-hdst-baseline "Map stock hdSt 0.27.2 texture lifecycle, material dispatch, and Hgi zero-copy capabilities"
+review ph-frame --id r-frame --title "Review: frame and requirements"
+
+task --prio high --role author ph-contract t-contract-api "Author contract types/API for sources, requests, readiness, hints, leases"
+task --prio high --role author ph-contract t-contract-scheduler "Specify readiness/generation scheduler, fallback, preroll/latency, multi-plane composite"
+task --prio high --role author ph-contract t-contract-hdst-map "Map contract onto hdSt texture object/material provider lifecycle and minimal upstream hooks"
+role t-contract-api author
+role t-contract-scheduler author
+role t-contract-hdst-map author
+block t-contract-api r-frame
+block t-contract-scheduler t-contract-api
+block t-contract-hdst-map t-contract-api
+review ph-contract --id r-contract --title "Review: dynamic texture contract"
+
+task --prio high --role author ph-proto t-proto-header "Implement contract header/source scaffold in copied hdSt"
+task --prio high --role author ph-proto t-proto-scheduler-impl "Implement scheduler/readiness/generation coordination and completion primitives"
+task --prio high --role author ph-proto t-proto-synthetic-providers "Implement synthetic procedural, image-sequence, and fake live-camera providers"
+task --prio high --role author ph-proto t-proto-hdst-wiring "Wire contract into hdSt texture object and material provider resolution behind minimal hook"
+task --prio high --role author ph-proto t-proto-tests "Add contract/scheduler/provider HdSt unit and stress tests"
+block t-proto-header r-contract
+block t-proto-scheduler-impl t-proto-header
+block t-proto-synthetic-providers t-proto-header
+block t-proto-hdst-wiring t-proto-header
+block t-proto-hdst-wiring t-proto-scheduler-impl
+block t-proto-tests t-proto-scheduler-impl
+block t-proto-tests t-proto-synthetic-providers
+block t-proto-tests t-proto-hdst-wiring
+review ph-proto --id r-proto --title "Review: contract prototype and tests"
+
+task --prio medium --role author ph-video t-video-provider "Port AVFoundation/VideoToolbox decode behind file-video provider with zero-copy Metal surfaces/fences"
+task --prio medium --role author ph-video t-video-storm "Integrate native streaming video playback in Storm with preroll/scrub/readiness tests"
+task --prio medium --role author ph-video t-video-legacy-compat "Add resolver path for UsdUVTexture/BackPlateAPI.image compatibility"
+block t-video-provider r-proto
+block t-video-storm t-video-provider
+block t-video-legacy-compat t-video-storm
+review ph-video --id r-video --title "Review: native streaming video in Storm"
+
+task --prio medium --role inceptor ph-big-picture t-big-picture-multplane "Design coherent multi-plane (color/alpha/depth) leases and readiness composition"
+task --prio medium --role author ph-big-picture t-big-picture-backplate "Re-express fork BackPlateAPI image/alpha/depth video path on the contract without core hdsi rewrite"
+task --prio medium --role author ph-big-picture t-big-picture-procedural-live "Specify procedural GPU generator and live-camera staleness/ring-buffer provider scenarios"
+task --prio medium --role inceptor ph-big-picture t-big-picture-upstream "Plan minimal upstreamable hdSt hooks and plugin packaging for out-of-the-box OpenUSD"
+block t-big-picture-multplane r-contract
+block t-big-picture-backplate t-big-picture-multplane
+block t-big-picture-backplate r-proto
+block t-big-picture-procedural-live r-contract
+block t-big-picture-upstream r-proto
+review ph-big-picture --id r-big-picture --title "Review: fork big-picture mapping on contract"
+review p-dyntex --id r-rollup --title "Review rollup: dynamic texture contract exploration"
+block r-rollup r-frame
+block r-rollup r-contract
+block r-rollup r-proto
+block r-rollup r-video
+block r-rollup r-big-picture
+task --prio medium --role author ph-video t-video-usdview-host "Add usdview/usdrecord host bridge for dynamic video textures"
+block t-video-legacy-compat t-video-usdview-host

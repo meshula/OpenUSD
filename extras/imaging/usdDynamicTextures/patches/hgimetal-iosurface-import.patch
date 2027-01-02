@@ -1,0 +1,129 @@
+diff --git a/pxr/imaging/hgiMetal/hgi.h b/pxr/imaging/hgiMetal/hgi.h
+index 7c7efacc7..9474bc731 100644
+--- a/pxr/imaging/hgiMetal/hgi.h
++++ b/pxr/imaging/hgiMetal/hgi.h
+@@ -15,6 +15,7 @@
+ #include "pxr/imaging/hgi/tokens.h"
+ 
+ #import <Metal/Metal.h>
++#import <IOSurface/IOSurface.h>
+ #include <stack>
+ 
+ PXR_NAMESPACE_OPEN_SCOPE
+@@ -65,6 +66,16 @@ public:
+     HGIMETAL_API
+     void DestroyTextureView(HgiTextureViewHandle* viewHandle) override;
+ 
++    /// Wraps an existing IOSurface plane as an HgiTextureHandle with zero
++    /// copy (newTextureWithDescriptor:iosurface:plane:). desc.initialData is
++    /// ignored; the caller must keep the surface alive while the texture is
++    /// sampled. Returned handle is destroyed via DestroyTexture.
++    HGIMETAL_API
++    HgiTextureHandle CreateTextureFromIOSurface(
++        HgiTextureDesc const & desc,
++        IOSurfaceRef ioSurface,
++        size_t plane = 0);
++
+     HGIMETAL_API
+     HgiSamplerHandle CreateSampler(HgiSamplerDesc const & desc) override;
+ 
+diff --git a/pxr/imaging/hgiMetal/hgi.mm b/pxr/imaging/hgiMetal/hgi.mm
+index 9d17b38e3..9b26db8c5 100644
+--- a/pxr/imaging/hgiMetal/hgi.mm
++++ b/pxr/imaging/hgiMetal/hgi.mm
+@@ -203,6 +203,16 @@ void Drain() {}
+     return HgiTextureHandle(new HgiMetalTexture(this, desc), GetUniqueId());
+ }
+ 
++HgiTextureHandle
++HgiMetal::CreateTextureFromIOSurface(
++    HgiTextureDesc const & desc,
++    IOSurfaceRef ioSurface,
++    size_t plane)
++{
++    return HgiTextureHandle(
++        new HgiMetalTexture(this, desc, ioSurface, plane), GetUniqueId());
++}
++
+ void
+ HgiMetal::DestroyTexture(HgiTextureHandle* texHandle)
+ {
+diff --git a/pxr/imaging/hgiMetal/texture.h b/pxr/imaging/hgiMetal/texture.h
+index c0c20a9d0..360ac1420 100644
+--- a/pxr/imaging/hgiMetal/texture.h
++++ b/pxr/imaging/hgiMetal/texture.h
+@@ -8,6 +8,7 @@
+ #define PXR_IMAGING_HGI_METAL_TEXTURE_H
+ 
+ #include <Metal/Metal.h>
++#include <IOSurface/IOSurface.h>
+ 
+ #include "pxr/pxr.h"
+ #include "pxr/imaging/hgiMetal/api.h"
+@@ -55,6 +56,15 @@ protected:
+     HGIMETAL_API
+     HgiMetalTexture(HgiMetal *hgi,
+                     HgiTextureViewDesc const & desc);
++
++    /// Wraps an existing IOSurface plane as a texture without allocating new
++    /// Metal storage or copying pixels. The caller keeps the surface alive
++    /// for as long as the texture is read.
++    HGIMETAL_API
++    HgiMetalTexture(HgiMetal *hgi,
++                    HgiTextureDesc const & desc,
++                    IOSurfaceRef ioSurface,
++                    size_t plane);
+     
+ private:
+     HgiMetalTexture() = delete;
+diff --git a/pxr/imaging/hgiMetal/texture.mm b/pxr/imaging/hgiMetal/texture.mm
+index 32703f3d2..efe842dda 100644
+--- a/pxr/imaging/hgiMetal/texture.mm
++++ b/pxr/imaging/hgiMetal/texture.mm
+@@ -258,6 +258,46 @@
+     _descriptor.mipLevels = desc.mipLevels;
+ }
+ 
++HgiMetalTexture::HgiMetalTexture(
++    HgiMetal *hgi,
++    HgiTextureDesc const & desc,
++    IOSurfaceRef ioSurface,
++    size_t plane)
++    : HgiTexture(desc)
++    , _textureId(nil)
++{
++    MTLPixelFormat mtlFormat = HgiMetalConversions::GetPixelFormat(
++        desc.format, desc.usage);
++
++    MTLTextureUsage usage = MTLTextureUsageShaderRead;
++    if (desc.usage & HgiTextureUsageBitsShaderWrite) {
++        usage |= MTLTextureUsageShaderWrite;
++    }
++    if (desc.usage &
++        (HgiTextureUsageBitsColorTarget | HgiTextureUsageBitsDepthTarget)) {
++        usage |= MTLTextureUsageRenderTarget;
++    }
++
++    MTLTextureDescriptor* texDesc =
++        [MTLTextureDescriptor
++         texture2DDescriptorWithPixelFormat:mtlFormat
++                                      width:desc.dimensions[0]
++                                     height:desc.dimensions[1]
++                                  mipmapped:NO];
++    texDesc.usage = usage;
++    texDesc.mipmapLevelCount = 1;
++    texDesc.arrayLength = 1;
++    texDesc.textureType = MTLTextureType2D;
++    texDesc.resourceOptions = MTLResourceStorageModeShared;
++
++    _textureId = [hgi->GetPrimaryDevice()
++                  newTextureWithDescriptor:texDesc
++                                 iosurface:ioSurface
++                                     plane:plane];
++
++    HGIMETAL_DEBUG_LABEL(_textureId, _descriptor.debugName.c_str());
++}
++
+ HgiMetalTexture::~HgiMetalTexture()
+ {
+     if (_textureId != nil) {

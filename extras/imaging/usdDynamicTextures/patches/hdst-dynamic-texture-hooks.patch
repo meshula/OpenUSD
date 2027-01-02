@@ -1,0 +1,2490 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 04bcd9d9b..da419e78f 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,6 +6,23 @@
+ 
+ - Deprecated support for legacy TBB (all versions prior to oneTBB 2021.1)
+ 
++### Hydra
++
++- Added an optional, session-scoped `HdStDynamicTextureResolver` extension
++  point (`HdStResourceRegistry::SetDynamicTextureResolver`) for resolving
++  material texture paths to dynamic `HdStDynamicUvTextureImplementation`
++  sources, plus defaulted `PollForUpdate`/`OnTextureObjectDestroyed` lifecycle
++  hooks and resource/Hgi accessors on `HdStDynamicUvTextureObject`. Existing
++  static UV/UDIM/Ptex and dynamic UV texture behavior is unchanged when no
++  resolver is installed or claims a path.
++- Added a built-in procedural texture resolver for `proc-smpte://` material
++  texture paths that renders SMPTE color bars with a running 8x8 bitmap
++  timecode, demonstrating the dynamic texture resolver and UV texture
++  lifecycle hooks without external assets or codecs. `HdStRenderDelegate`
++  installs it by default; it can be replaced via
++  `SetDynamicTextureResolver` or disabled with
++  `HDST_ENABLE_PROC_TEXTURE_RESOLVER=0`.
++
+ ## [26.11.1] - 2026-10-21
+ 
+ - Fixed a GPU memory issue.
+diff --git a/pxr/imaging/hdSt/CMakeLists.txt b/pxr/imaging/hdSt/CMakeLists.txt
+index 74d226b3e..a8e7f752c 100644
+--- a/pxr/imaging/hdSt/CMakeLists.txt
++++ b/pxr/imaging/hdSt/CMakeLists.txt
+@@ -109,6 +109,7 @@ pxr_library(hdSt
+         package
+         points
+         primUtils
++        procTextureResolver
+         ptexTextureObject
+         renderBuffer
+         renderBufferPool
+@@ -149,6 +150,7 @@ pxr_library(hdSt
+     PUBLIC_HEADERS
+         api.h
+         dynamicUvTextureImplementation.h
++        dynamicTextureResolver.h
+         enums.h
+ 
+     PRIVATE_HEADERS
+@@ -403,6 +405,26 @@ pxr_build_test(testHdStDynamicUvTexture
+     CPPFILES
+         testenv/testHdStDynamicUvTexture.cpp
+ )
++pxr_build_test(testHdStDynamicTextureHooks
++    LIBRARIES
++        hdSt
++        hd
++        hgi
++        tf
++        vt
++    CPPFILES
++        testenv/testHdStDynamicTextureHooks.cpp
++)
++pxr_build_test(testHdStProcTextureResolver
++    LIBRARIES
++        hdSt
++        hd
++        hgi
++        tf
++        vt
++    CPPFILES
++        testenv/testHdStProcTextureResolver.cpp
++)
+ pxr_build_test(testHdStFaceCulling
+     LIBRARIES
+         hdSt
+@@ -2350,6 +2372,18 @@ pxr_register_test(testHdStDrawItemsCache
+         HDST_ENABLE_DRAW_ITEMS_CACHE=1
+         TF_DEBUG=HD_SAFE_MODE
+ )
++pxr_register_test(testHdStDynamicTextureHooks
++    COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testHdStDynamicTextureHooks --offscreen"
++    EXPECTED_RETURN_CODE 0
++    ENV
++        TF_DEBUG=HD_SAFE_MODE
++)
++pxr_register_test(testHdStProcTextureResolver
++    COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testHdStProcTextureResolver --offscreen"
++    EXPECTED_RETURN_CODE 0
++    ENV
++        TF_DEBUG=HD_SAFE_MODE
++)
+ pxr_register_test(testHdStDynamicUvTexture
+     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testHdStDynamicUvTexture --offscreen"
+     EXPECTED_RETURN_CODE 0
+diff --git a/pxr/imaging/hdSt/dynamicTextureResolver.h b/pxr/imaging/hdSt/dynamicTextureResolver.h
+new file mode 100644
+index 000000000..669522feb
+--- /dev/null
++++ b/pxr/imaging/hdSt/dynamicTextureResolver.h
+@@ -0,0 +1,94 @@
++//
++// Copyright 2026
++//
++// Licensed under the terms set forth in the LICENSE.txt file available at
++// https://openusd.org/license.
++//
++#ifndef PXR_IMAGING_HD_ST_DYNAMIC_TEXTURE_RESOLVER_H
++#define PXR_IMAGING_HD_ST_DYNAMIC_TEXTURE_RESOLVER_H
++
++#include "pxr/pxr.h"
++#include "pxr/imaging/hdSt/api.h"
++#include "pxr/base/vt/value.h"
++
++#include <string>
++
++PXR_NAMESPACE_OPEN_SCOPE
++
++class HdStTextureIdentifier;
++
++/// \class HdStDynamicTextureResolver
++///
++/// Optional, session-scoped extension point that lets a host or plugin
++/// resolve material texture file references to dynamically supplied texture
++/// sources (for example procedural generators, image sequences, or streaming
++/// media) without modifying hdSt's material dispatch or introducing new USD
++/// schemas or value-resolution behavior.
++///
++/// A resolver is installed on a specific HdStResourceRegistry via
++/// SetDynamicTextureResolver; it is not process-global state. A direct
++/// HdStResourceRegistry starts without a resolver; HdStRenderDelegate
++/// installs the built-in procedural resolver (for proc-smpte:// paths) by
++/// default, which hosts may replace or clear. When no resolver is installed,
++/// or when ResolveTextureIdentifier returns false for a path, hdSt follows
++/// its stock static texture dispatch (asset UV, UDIM, Ptex, or explicit
++/// HdStTextureIdentifier material values) exactly as before.
++///
++/// Lifecycle and threading:
++/// - The resolver is owned by the resource registry's shared_ptr and is used
++///   for the lifetime of that session. SetDynamicTextureResolver must be
++///   called before rendering/commits begin.
++/// - ResolveTextureIdentifier is called on the render thread during material
++///   network processing (HdStMaterialSync) for a texture node's resolved
++///   string/SdfAssetPath file input. It must be cheap and non-blocking: it
++///   should resolve/claim the source and construct an HdStTextureIdentifier,
++///   not perform decode, I/O waits, or GPU work.
++/// - PrepareFrame is called on the render thread once at the start of
++///   HdStRenderDelegate::CommitResources, before HdStResourceRegistry::Commit
++///   processes dirty/polled textures. It is intended for non-blocking
++///   scheduler work (for example prefetch/preroll or updating per-frame
++///   timing state) and must not block the render thread.
++///
++/// When claiming a path, the returned HdStTextureIdentifier must carry an
++/// HdStDynamicUvSubtextureIdentifier whose GetTextureImplementation() returns
++/// an HdStDynamicUvTextureImplementation for the source's Load/Commit/
++/// IsValid lifecycle. The texture identifier should remain stable for a given
++/// source use so hdSt's texture cache and material batching remain stable;
++/// content updates are signaled through PollForUpdate on the implementation
++/// rather than by changing the identifier per frame.
++class HdStDynamicTextureResolver
++{
++public:
++    virtual ~HdStDynamicTextureResolver() = default;
++
++    /// Called once per commit before texture commit processing. Allows a
++    /// session resolver to perform non-blocking frame preparation (e.g.
++    /// updating current target time or issuing prefetch/preroll requests).
++    /// Default implementation is a no-op.
++    virtual void PrepareFrame() {}
++
++    /// Called for a material texture node's file value when it resolves to a
++    /// std::string or SdfAssetPath.
++    ///
++    /// \param filePath Resolved asset/file path string from the material node.
++    /// \param fallback Fallback value authored/computed for the texture node
++    ///        (same value hdSt uses for stock texture identifiers).
++    /// \param outIdentifier On return true, receives the HdStTextureIdentifier
++    ///        to use for this texture. Must be a valid identifier; leaving it
++    ///        unchanged or returning false indicates the resolver declines.
++    /// \return true if this resolver claims the source and outIdentifier was
++    ///         filled; false to let hdSt perform its stock static texture
++    ///         dispatch unchanged.
++    ///
++    /// This method is called during material synchronization on the render
++    /// thread and must not block on I/O, decoding, or GPU waits. It is valid
++    /// to return false for unclaimed paths.
++    virtual bool ResolveTextureIdentifier(
++        const std::string &filePath,
++        const VtValue &fallback,
++        HdStTextureIdentifier *outIdentifier) = 0;
++};
++
++PXR_NAMESPACE_CLOSE_SCOPE
++
++#endif // PXR_IMAGING_HD_ST_DYNAMIC_TEXTURE_RESOLVER_H
+diff --git a/pxr/imaging/hdSt/dynamicUvTextureImplementation.h b/pxr/imaging/hdSt/dynamicUvTextureImplementation.h
+index 97a316884..438442d95 100644
+--- a/pxr/imaging/hdSt/dynamicUvTextureImplementation.h
++++ b/pxr/imaging/hdSt/dynamicUvTextureImplementation.h
+@@ -16,7 +16,9 @@ class HdStDynamicUvTextureObject;
+ /// \class HdStDynamicUvTextureImplementation
+ ///
+ /// Allows external clients to specify how a UV texture is loaded from, e.g.,
+-/// a file and how it is committed to the GPU.
++/// a file and how it is committed to the GPU. Optional lifecycle hooks
++/// (PollForUpdate/OnTextureObjectDestroyed) are additive defaults that keep
++/// existing implementations source-compatible and preserve stock behavior.
+ ///
+ class HdStDynamicUvTextureImplementation
+ {
+@@ -37,6 +39,27 @@ public:
+     /// Queried by, e.g., the material system to determine whether
+     /// to use, e.g., the fallback value of a texture node.
+     virtual bool IsValid(const HdStDynamicUvTextureObject *textureObject) = 0;
++
++    /// Non-blocking, main/render-thread poll called before the texture commit
++    /// pass for dynamic UV texture objects (HdSt_TextureObjectRegistry::Commit,
++    /// before Load/Commit). Implementations return true iff this texture needs
++    /// Load()/Commit() this cycle, e.g. a new content generation has become
++    /// ready or a visible fallback/readiness transition must take effect.
++    ///
++    /// This is deliberately not an unconditional always-dirty mechanism:
++    /// return false when the displayed content is unchanged or still pending
++    /// (the texture remains as committed), avoiding per-frame load/upload
++    /// churn. PollForUpdate must not block on I/O, decode, or GPU waits.
++    /// The default returns false, preserving stock dynamic texture behavior
++    /// for implementations that do not opt in.
++    virtual bool PollForUpdate(HdStDynamicUvTextureObject *) { return false; }
++
++    /// Called from HdStDynamicUvTextureObject's destructor so implementations
++    /// can release staged/held leases, backend references, or other resources
++    /// associated with the texture object. Must be safe to call during texture
++    /// registry cleanup and should not assume Load()/Commit() will be called
++    /// afterwards. The default implementation is a no-op.
++    virtual void OnTextureObjectDestroyed(HdStDynamicUvTextureObject *) {}
+ };
+ 
+ PXR_NAMESPACE_CLOSE_SCOPE
+diff --git a/pxr/imaging/hdSt/dynamicUvTextureObject.cpp b/pxr/imaging/hdSt/dynamicUvTextureObject.cpp
+index 9249367e7..992651f92 100644
+--- a/pxr/imaging/hdSt/dynamicUvTextureObject.cpp
++++ b/pxr/imaging/hdSt/dynamicUvTextureObject.cpp
+@@ -25,6 +25,9 @@ HdStDynamicUvTextureObject::HdStDynamicUvTextureObject(
+ 
+ HdStDynamicUvTextureObject::~HdStDynamicUvTextureObject()
+ {
++    if (HdStDynamicUvTextureImplementation * const impl = _GetImpl()) {
++        impl->OnTextureObjectDestroyed(this);
++    }
+     _DestroyTexture();
+ }
+ 
+diff --git a/pxr/imaging/hdSt/dynamicUvTextureObject.h b/pxr/imaging/hdSt/dynamicUvTextureObject.h
+index de71b6592..b6485a0ff 100644
+--- a/pxr/imaging/hdSt/dynamicUvTextureObject.h
++++ b/pxr/imaging/hdSt/dynamicUvTextureObject.h
+@@ -97,6 +97,20 @@ public:
+     HDST_API
+     bool IsValid() const override;
+ 
++    /// Access to the owning resource registry / Hgi for plugin implementations
++    /// that need backend/GPU work (e.g. external texture import or GPU
++    /// synchronization).
++    ///
++    /// The returned pointers are borrowed, non-owning references valid while
++    /// this texture object is alive and attached to its resource registry.
++    /// Typical call sites are HdStDynamicUvTextureImplementation::Load/Commit
++    /// and OnTextureObjectDestroyed; follow the same threading rules as those
++    /// callbacks and do not retain the pointers beyond the texture lifetime.
++    HdStResourceRegistry *GetResourceRegistry() const {
++        return _GetResourceRegistry();
++    }
++    Hgi *GetHgi() const { return _GetHgi(); }
++
+ protected:
+     HDST_API
+     void _Load() override;
+diff --git a/pxr/imaging/hdSt/materialNetwork.cpp b/pxr/imaging/hdSt/materialNetwork.cpp
+index d8a76ef7e..f15ec07dc 100644
+--- a/pxr/imaging/hdSt/materialNetwork.cpp
++++ b/pxr/imaging/hdSt/materialNetwork.cpp
+@@ -8,6 +8,7 @@
+ #include "pxr/imaging/hdSt/materialNetwork.h"
+ #include "pxr/imaging/hdSt/materialParam.h"
+ #include "pxr/imaging/hdSt/resourceRegistry.h"
++#include "pxr/imaging/hdSt/dynamicTextureResolver.h"
+ #include "pxr/imaging/hdSt/subtextureIdentifier.h"
+ #include "pxr/imaging/hdSt/tokens.h"
+ 
+@@ -657,7 +658,8 @@ _MakeMaterialParamsForTexture(
+     SdfPathSet* visitedNodes,
+     HdSt_MaterialParamVector *params,
+     HdStMaterialNetwork::TextureDescriptorVector *textureDescriptors,
+-    TfToken const& materialTag)
++    TfToken const& materialTag,
++    HdStResourceRegistry *resourceRegistry)
+ {
+     if (visitedNodes->find(nodePath) != visitedNodes->end()) return;
+ 
+@@ -750,20 +752,39 @@ _MakeMaterialParamsForTexture(
+             } else if (v.IsHolding<std::string>() ||
+                        v.IsHolding<SdfAssetPath>()) {
+                 const std::string filePath = _ResolveAssetPath(v);
++                const VtValue fallback = _GetFallbackForNode(node, sdrNode, outputName);
++
++                // Optional extension point: let a session resolver claim the
++                // file path before stock static dispatch. When no resolver is
++                // installed, or the resolver returns false, execution below
++                // follows the exact stock UV/UDIM/Ptex/fallback path.
++                bool resolvedDynamic = false;
++                if (HdStDynamicTextureResolver *resolver =
++                        resourceRegistry ? resourceRegistry->GetDynamicTextureResolver()
++                                         : nullptr) {
++                    HdStTextureIdentifier dynamicId;
++                    if (resolver->ResolveTextureIdentifier(
++                            filePath, fallback, &dynamicId)) {
++                        textureId = dynamicId;
++                        useTexturePrimToFindTexture = false;
++                        resolvedDynamic = true;
++                    }
++                }
+ 
+-                if (HdStIsSupportedUdimTexture(filePath)) {
+-                    texParam.textureType = HdStTextureType::Udim;
++                if (!resolvedDynamic) {
++                    if (HdStIsSupportedUdimTexture(filePath)) {
++                        texParam.textureType = HdStTextureType::Udim;
++                    }
++                    useTexturePrimToFindTexture = false;
++                    textureId = HdStTextureIdentifier(
++                        TfToken(filePath),
++                        _GetSubtextureIdentifier(
++                            texParam.textureType,
++                            node.nodeTypeId,
++                            premultiplyTexture,
++                            sourceColorSpace),
++                            fallback);
+                 }
+-                
+-                useTexturePrimToFindTexture = false;
+-                textureId = HdStTextureIdentifier(
+-                    TfToken(filePath),
+-                    _GetSubtextureIdentifier(
+-                        texParam.textureType, 
+-                        node.nodeTypeId, 
+-                        premultiplyTexture,
+-                        sourceColorSpace),
+-                        _GetFallbackForNode(node, sdrNode, outputName));
+             // If the file attribute is an SdfPath, interpret it as path
+             // to a prim holding the texture resource (e.g., a render buffer).
+             } else if (v.IsHolding<SdfPath>()) {
+@@ -981,7 +1002,8 @@ _MakeParamsForInputParameter(
+     SdfPathSet* visitedNodes,
+     HdSt_MaterialParamVector *params,
+     HdStMaterialNetwork::TextureDescriptorVector *textureDescriptors,
+-    TfToken const& materialTag)
++    TfToken const& materialTag,
++    HdStResourceRegistry *resourceRegistry)
+ {
+     SdrRegistry& shaderReg = SdrRegistry::GetInstance();
+ 
+@@ -1022,7 +1044,8 @@ _MakeParamsForInputParameter(
+                             visitedNodes,
+                             params,
+                             textureDescriptors,
+-                            materialTag);
++                            materialTag,
++                            resourceRegistry);
+                         return;
+                     } else if (sdrRole == SdrNodeRole->Primvar) {
+                         _MakeMaterialParamsForPrimvarReader(
+@@ -1070,7 +1093,8 @@ _GatherMaterialParams(
+     HdMaterialNode2 const& node,
+     HdSt_MaterialParamVector *params,
+     HdStMaterialNetwork::TextureDescriptorVector *textureDescriptors,
+-    TfToken const& materialTag)
++    TfToken const& materialTag,
++    HdStResourceRegistry *resourceRegistry)
+ {
+     HD_TRACE_FUNCTION();
+ 
+@@ -1094,7 +1118,7 @@ _GatherMaterialParams(
+         for (TfToken const& inputName : sdrNode->GetShaderInputNames()) {
+             _MakeParamsForInputParameter(
+                 network, node, inputName, &visitedNodes,
+-                params, textureDescriptors, materialTag);
++                params, textureDescriptors, materialTag, resourceRegistry);
+         }
+     } else {
+         TF_WARN("Unrecognized node: %s", node.nodeTypeId.GetText());
+@@ -1203,7 +1227,7 @@ HdStMaterialNetwork::ProcessMaterialNetwork(
+                 _materialTag = _GetMaterialTag(_materialMetadata, *surfTerminal);
+                 _GatherMaterialParams(surfaceNetwork, *surfTerminal,
+                                       &_materialParams, &_textureDescriptors, 
+-                                      _materialTag);
++                                      _materialTag, resourceRegistry);
+ 
+                 // OSL networks have a displacement network in hdNetworkMap
+                 // under terminal: HdMaterialTerminalTokens->displacement.
+diff --git a/pxr/imaging/hdSt/procTextureResolver.cpp b/pxr/imaging/hdSt/procTextureResolver.cpp
+new file mode 100644
+index 000000000..294fff838
+--- /dev/null
++++ b/pxr/imaging/hdSt/procTextureResolver.cpp
+@@ -0,0 +1,738 @@
++//
++// Copyright 2026 Pixar
++//
++// Licensed under the terms set forth in the LICENSE.txt file available at
++// https://openusd.org/license.
++//
++#include "pxr/imaging/hdSt/procTextureResolver.h"
++
++#include "pxr/imaging/hdSt/dynamicUvTextureImplementation.h"
++#include "pxr/imaging/hdSt/dynamicUvTextureObject.h"
++#include "pxr/imaging/hdSt/subtextureIdentifier.h"
++#include "pxr/imaging/hdSt/textureCpuData.h"
++#include "pxr/imaging/hdSt/textureIdentifier.h"
++
++#include "pxr/imaging/hgi/hgi.h"
++#include "pxr/imaging/hgi/texture.h"
++
++#include "pxr/base/gf/vec3i.h"
++#include "pxr/base/tf/hash.h"
++#include "pxr/base/tf/stringUtils.h"
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cmath>
++#include <cctype>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <limits>
++#include <memory>
++#include <mutex>
++#include <string>
++#include <unordered_map>
++#include <utility>
++#include <vector>
++
++PXR_NAMESPACE_OPEN_SCOPE
++
++namespace
++{
++
++constexpr const char *kProcScheme = "proc-smpte://";
++constexpr double kFrameEps = 1e-6;
++
++std::string
++_ToLower(std::string s)
++{
++    for (char &c : s) {
++        c = static_cast<char>(
++            std::tolower(static_cast<unsigned char>(c)));
++    }
++    return s;
++}
++
++double
++_ClampSeconds(double seconds)
++{
++    if (!std::isfinite(seconds) || seconds <= 0.0) {
++        return 0.0;
++    }
++    return seconds;
++}
++
++int64_t
++_FrameForTime(double seconds, double frameRate)
++{
++    const double fps = frameRate > 0.0 ? frameRate : 1.0;
++    const double t = _ClampSeconds(seconds);
++    const double raw = std::floor(t * fps + kFrameEps);
++    if (raw <= 0.0) {
++        return 0;
++    }
++    const double maxFrame =
++        double(std::numeric_limits<int64_t>::max() / 2);
++    if (raw > maxFrame) {
++        return static_cast<int64_t>(maxFrame);
++    }
++    return static_cast<int64_t>(raw);
++}
++
++// 8x8 bitmap glyphs: digits 0-9, colon, space, dash.
++// Bit 7 is the leftmost pixel; row 0 is top.
++const uint8_t *
++_GetGlyph8x8(char c)
++{
++    static const uint8_t kDigits[10][8] = {
++        { 0x3C, 0x66, 0x6E, 0x76, 0x66, 0x66, 0x3C, 0x00 }, // 0
++        { 0x18, 0x38, 0x18, 0x18, 0x18, 0x18, 0x7E, 0x00 }, // 1
++        { 0x3C, 0x66, 0x06, 0x1C, 0x30, 0x60, 0x7E, 0x00 }, // 2
++        { 0x3C, 0x66, 0x06, 0x1C, 0x06, 0x66, 0x3C, 0x00 }, // 3
++        { 0x0C, 0x1C, 0x3C, 0x6C, 0x7E, 0x0C, 0x0C, 0x00 }, // 4
++        { 0x7E, 0x60, 0x7C, 0x06, 0x06, 0x66, 0x3C, 0x00 }, // 5
++        { 0x3C, 0x60, 0x7C, 0x66, 0x66, 0x66, 0x3C, 0x00 }, // 6
++        { 0x7E, 0x06, 0x0C, 0x18, 0x30, 0x30, 0x30, 0x00 }, // 7
++        { 0x3C, 0x66, 0x66, 0x3C, 0x66, 0x66, 0x3C, 0x00 }, // 8
++        { 0x3C, 0x66, 0x66, 0x3E, 0x06, 0x0C, 0x38, 0x00 }, // 9
++    };
++    static const uint8_t kColon[8] =
++        { 0x00, 0x18, 0x18, 0x00, 0x18, 0x18, 0x00, 0x00 };
++    static const uint8_t kSpace[8] =
++        { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
++    static const uint8_t kDash[8] =
++        { 0x00, 0x00, 0x00, 0x7E, 0x00, 0x00, 0x00, 0x00 };
++
++    if (c >= '0' && c <= '9') {
++        return kDigits[c - '0'];
++    }
++    if (c == ':') {
++        return kColon;
++    }
++    if (c == '-') {
++        return kDash;
++    }
++    return kSpace;
++}
++
++bool
++_ParseDouble(const std::string &text, double *out)
++{
++    if (text.empty()) {
++        return false;
++    }
++    char *end = nullptr;
++    const double value = std::strtod(text.c_str(), &end);
++    if (end == text.c_str() || *end != '\0' || !std::isfinite(value)) {
++        return false;
++    }
++    *out = value;
++    return true;
++}
++
++bool
++_ParseUInt(const std::string &text, uint32_t *out)
++{
++    if (text.empty()) {
++        return false;
++    }
++    for (char c : text) {
++        if (!std::isdigit(static_cast<unsigned char>(c))) {
++            return false;
++        }
++    }
++    char *end = nullptr;
++    const unsigned long value = std::strtoul(text.c_str(), &end, 10);
++    if (end == text.c_str() || *end != '\0' ||
++        value > std::numeric_limits<uint32_t>::max()) {
++        return false;
++    }
++    *out = static_cast<uint32_t>(value);
++    return true;
++}
++
++bool
++_ParseBool(const std::string &text, bool *out)
++{
++    const std::string lower = _ToLower(text);
++    if (lower == "1" || lower == "true" || lower == "yes" ||
++        lower == "on") {
++        *out = true;
++        return true;
++    }
++    if (lower == "0" || lower == "false" || lower == "no" ||
++        lower == "off") {
++        *out = false;
++        return true;
++    }
++    return false;
++}
++
++struct ProcTextureParsedPath
++{
++    HdStProcTextureParams params;
++    bool fixedTime = false;
++    double fixedTimeSeconds = 0.0;
++};
++
++bool
++_ParseProcTexturePath(
++    const std::string &filePath,
++    ProcTextureParsedPath *parsed)
++{
++    if (filePath.rfind(kProcScheme, 0) != 0) {
++        return false;
++    }
++
++    ProcTextureParsedPath result;
++    const std::string::size_type queryPos = filePath.find('?');
++    if (queryPos == std::string::npos) {
++        *parsed = result;
++        return true;
++    }
++
++    const std::string query = filePath.substr(queryPos + 1);
++    std::string::size_type start = 0;
++    while (start <= query.size()) {
++        const std::string::size_type amp = query.find('&', start);
++        const std::string pair = query.substr(
++            start,
++            amp == std::string::npos ? std::string::npos : amp - start);
++        start = amp == std::string::npos
++            ? query.size() + 1
++            : amp + 1;
++        if (pair.empty()) {
++            continue;
++        }
++        const std::string::size_type eq = pair.find('=');
++        const std::string key = _ToLower(pair.substr(0, eq));
++        const std::string value = eq == std::string::npos
++            ? std::string()
++            : pair.substr(eq + 1);
++
++        if (key == "fps" || key == "framerate") {
++            double fps = 0.0;
++            if (!_ParseDouble(value, &fps) || fps <= 0.0 || fps > 1000.0) {
++                return false;
++            }
++            result.params.frameRate = fps;
++        } else if (key == "width") {
++            uint32_t width = 0;
++            if (!_ParseUInt(value, &width) || width == 0 || width > 16384) {
++                return false;
++            }
++            result.params.width = width;
++        } else if (key == "height") {
++            uint32_t height = 0;
++            if (!_ParseUInt(value, &height) ||
++                height == 0 || height > 16384) {
++                return false;
++            }
++            result.params.height = height;
++        } else if (key == "scale") {
++            uint32_t scale = 0;
++            if (!_ParseUInt(value, &scale) || scale == 0 || scale > 64) {
++                return false;
++            }
++            result.params.scale = scale;
++        } else if (key == "padding") {
++            uint32_t padding = 0;
++            if (!_ParseUInt(value, &padding) || padding > 4096) {
++                return false;
++            }
++            result.params.padding = padding;
++        } else if (key == "time") {
++            double time = 0.0;
++            if (!_ParseDouble(value, &time) || time < 0.0) {
++                return false;
++            }
++            result.fixedTime = true;
++            result.fixedTimeSeconds = time;
++        } else if (key == "timecode" || key == "showtimecode") {
++            bool show = true;
++            if (!_ParseBool(value, &show)) {
++                return false;
++            }
++            result.params.showTimecode = show;
++        } else {
++            // Ignore unknown parameters so future extensions and cache
++            // busting query keys remain harmless.
++        }
++    }
++
++    *parsed = result;
++    return true;
++}
++
++class ProcTextureCpuData final : public HdStTextureCpuData
++{
++public:
++    ProcTextureCpuData(
++        uint32_t width,
++        uint32_t height,
++        std::vector<uint8_t> pixels)
++      : _pixels(std::move(pixels))
++    {
++        // Hgi uploads the initial data with the first row at the bottom;
++        // flip rows so the rendered image appears top-down in Storm/UsdUVTexture.
++        if (height > 1u &&
++            _pixels.size() == size_t(width) * size_t(height) * 4u) {
++            const size_t rowBytes = size_t(width) * 4u;
++            for (uint32_t y = 0; y < height / 2u; ++y) {
++                const uint32_t other = height - 1u - y;
++                std::swap_ranges(
++                    _pixels.begin() + size_t(y) * rowBytes,
++                    _pixels.begin() + size_t(y + 1u) * rowBytes,
++                    _pixels.begin() + size_t(other) * rowBytes);
++            }
++        }
++
++        _desc.usage = HgiTextureUsageBitsShaderRead;
++        _desc.format = HgiFormatUNorm8Vec4;
++        _desc.type = HgiTextureType2D;
++        _desc.dimensions = GfVec3i(int(width), int(height), 1);
++        _desc.layerCount = 1;
++        _desc.mipLevels = 1;
++        _desc.pixelsByteSize = _pixels.size();
++        _desc.initialData = _pixels.data();
++    }
++
++    ~ProcTextureCpuData() override = default;
++
++    const HgiTextureDesc &GetTextureDesc() const override
++    {
++        return _desc;
++    }
++
++    bool GetGenerateMipmaps() const override
++    {
++        return false;
++    }
++
++    bool IsValid() const override
++    {
++        return !_pixels.empty();
++    }
++
++private:
++    HgiTextureDesc _desc;
++    std::vector<uint8_t> _pixels;
++};
++
++struct ProcTextureState
++{
++    HdStProcTextureParams params;
++    bool fixedTime = false;
++    double fixedTimeSeconds = 0.0;
++    std::shared_ptr<std::atomic<double>> currentTime;
++    size_t hash = 0;
++
++    std::atomic<int64_t> pendingFrame{-1};
++    std::atomic<int64_t> committedFrame{-1};
++
++    int64_t ComputeFrame() const
++    {
++        const double seconds = fixedTime
++            ? fixedTimeSeconds
++            : currentTime->load(std::memory_order_relaxed);
++        return _FrameForTime(seconds, params.frameRate);
++    }
++};
++
++class ProcTextureImplementation;
++
++class ProcTextureSubtextureIdentifier final
++    : public HdStDynamicUvSubtextureIdentifier
++{
++public:
++    explicit ProcTextureSubtextureIdentifier(
++        std::shared_ptr<ProcTextureState> state)
++      : _state(std::move(state))
++    {
++    }
++
++    std::unique_ptr<HdStSubtextureIdentifier> Clone() const override
++    {
++        return std::make_unique<ProcTextureSubtextureIdentifier>(_state);
++    }
++
++    HdStDynamicUvTextureImplementation *GetTextureImplementation() const
++        override;
++
++protected:
++    ID _Hash() const override
++    {
++        return _state ? _state->hash : 0;
++    }
++
++private:
++    friend class ProcTextureImplementation;
++    std::shared_ptr<ProcTextureState> _state;
++};
++
++class ProcTextureImplementation final
++    : public HdStDynamicUvTextureImplementation
++{
++public:
++    void Load(HdStDynamicUvTextureObject *texture) override
++    {
++        auto state = _GetState(texture);
++        if (!state) {
++            return;
++        }
++        int64_t frame = state->pendingFrame.load(std::memory_order_relaxed);
++        if (frame < 0) {
++            frame = state->ComputeFrame();
++        }
++        const double seconds =
++            double(frame) / std::max(1.0, state->params.frameRate);
++        uint32_t width = 0;
++        uint32_t height = 0;
++        std::vector<uint8_t> pixels = HdStProcTextureRenderRgba(
++            state->params, seconds, &width, &height);
++        texture->SetCpuData(
++            std::make_unique<ProcTextureCpuData>(
++                width, height, std::move(pixels)));
++    }
++
++    void Commit(HdStDynamicUvTextureObject *texture) override
++    {
++        texture->DestroyTexture();
++        if (HdStTextureCpuData * const cpuData = texture->GetCpuData()) {
++            if (cpuData->IsValid()) {
++                texture->CreateTexture(cpuData->GetTextureDesc());
++            }
++        }
++        texture->SetCpuData(nullptr);
++
++        auto state = _GetState(texture);
++        if (state) {
++            const int64_t frame =
++                state->pendingFrame.load(std::memory_order_relaxed);
++            if (frame >= 0) {
++                state->committedFrame.store(
++                    frame, std::memory_order_relaxed);
++            }
++        }
++    }
++
++    bool IsValid(const HdStDynamicUvTextureObject *texture) override
++    {
++        return bool(texture->GetTexture());
++    }
++
++    bool PollForUpdate(HdStDynamicUvTextureObject *texture) override
++    {
++        auto state = _GetState(texture);
++        if (!state) {
++            return false;
++        }
++        const int64_t frame = state->ComputeFrame();
++        state->pendingFrame.store(frame, std::memory_order_relaxed);
++        return frame != state->committedFrame.load(
++            std::memory_order_relaxed);
++    }
++
++    void OnTextureObjectDestroyed(
++        HdStDynamicUvTextureObject *texture) override
++    {
++        texture->SetCpuData(nullptr);
++    }
++
++private:
++    static std::shared_ptr<ProcTextureState> _GetState(
++        const HdStDynamicUvTextureObject *texture)
++    {
++        if (!texture) {
++            return nullptr;
++        }
++        const HdStSubtextureIdentifier * const subId =
++            texture->GetTextureIdentifier().GetSubtextureIdentifier();
++        const auto * const procSubId =
++            dynamic_cast<const ProcTextureSubtextureIdentifier *>(subId);
++        return procSubId ? procSubId->_state : nullptr;
++    }
++};
++
++ProcTextureImplementation &
++_GetProcTextureImplementation()
++{
++    static ProcTextureImplementation implementation;
++    return implementation;
++}
++
++HdStDynamicUvTextureImplementation *
++ProcTextureSubtextureIdentifier::GetTextureImplementation() const
++{
++    return &_GetProcTextureImplementation();
++}
++
++class ProcTextureResolver final : public HdStDynamicTextureResolver
++{
++public:
++    explicit ProcTextureResolver(HdStProcTextureClock clock)
++      : _clock(std::move(clock))
++      , _currentTime(std::make_shared<std::atomic<double>>(0.0))
++    {
++    }
++
++    void PrepareFrame() override
++    {
++        if (_clock) {
++            _currentTime->store(
++                _clock(), std::memory_order_relaxed);
++        }
++    }
++
++    bool ResolveTextureIdentifier(
++        const std::string &filePath,
++        const VtValue &fallback,
++        HdStTextureIdentifier *outIdentifier) override
++    {
++        ProcTextureParsedPath parsed;
++        if (!_ParseProcTexturePath(filePath, &parsed) || !outIdentifier) {
++            return false;
++        }
++
++        std::shared_ptr<ProcTextureState> state;
++        {
++            std::lock_guard<std::mutex> lock(_statesMutex);
++            auto it = _states.find(filePath);
++            if (it != _states.end()) {
++                state = it->second;
++            } else {
++                state = std::make_shared<ProcTextureState>();
++                state->params = parsed.params;
++                state->fixedTime = parsed.fixedTime;
++                state->fixedTimeSeconds = parsed.fixedTimeSeconds;
++                state->currentTime = _currentTime;
++                state->hash = TfHash::Combine(
++                    std::string("HdStProcTexture"),
++                    filePath,
++                    parsed.params.width,
++                    parsed.params.height,
++                    parsed.params.frameRate,
++                    parsed.params.scale,
++                    parsed.params.padding,
++                    parsed.params.showTimecode);
++                _states.emplace(filePath, state);
++            }
++        }
++
++        *outIdentifier = HdStTextureIdentifier(
++            TfToken(filePath),
++            std::make_unique<ProcTextureSubtextureIdentifier>(state),
++            fallback);
++        return true;
++    }
++
++private:
++    HdStProcTextureClock _clock;
++    std::shared_ptr<std::atomic<double>> _currentTime;
++    std::mutex _statesMutex;
++    std::unordered_map<std::string, std::shared_ptr<ProcTextureState>>
++        _states;
++};
++
++} // namespace
++
++// ===========================================================================
++// Timecode text/rendering
++// ===========================================================================
++
++std::string
++HdStProcTextureFormatTimecode(
++    double seconds,
++    double frameRate,
++    uint64_t *frameOut)
++{
++    const double fps = frameRate > 0.0 ? frameRate : 1.0;
++    const uint64_t fpsInt =
++        static_cast<uint64_t>(std::max(1L, std::lround(fps)));
++    const double t = _ClampSeconds(seconds);
++    const double rawFrame = std::floor(t * fps + kFrameEps);
++    const uint64_t totalFrames = rawFrame <= 0.0
++        ? 0
++        : static_cast<uint64_t>(std::min(
++              rawFrame,
++              double(std::numeric_limits<uint64_t>::max() / 2)));
++    if (frameOut) {
++        *frameOut = totalFrames;
++    }
++    const uint64_t frames = totalFrames % fpsInt;
++    const uint64_t totalSeconds = totalFrames / fpsInt;
++    const uint64_t ss = totalSeconds % 60;
++    const uint64_t mm = (totalSeconds / 60) % 60;
++    const uint64_t hh = (totalSeconds / 3600) % 24;
++
++    char buffer[64];
++    std::snprintf(
++        buffer, sizeof(buffer), "%02llu:%02llu:%02llu:%02llu",
++        static_cast<unsigned long long>(hh),
++        static_cast<unsigned long long>(mm),
++        static_cast<unsigned long long>(ss),
++        static_cast<unsigned long long>(frames));
++    return std::string(buffer);
++}
++
++std::vector<uint8_t>
++HdStProcTextureRenderRgba(
++    const HdStProcTextureParams &params,
++    double seconds,
++    uint32_t *outWidth,
++    uint32_t *outHeight,
++    std::string *outText,
++    uint64_t *outFrame)
++{
++    const uint32_t width = std::max<uint32_t>(1, params.width);
++    const uint32_t height = std::max<uint32_t>(1, params.height);
++    if (outWidth) {
++        *outWidth = width;
++    }
++    if (outHeight) {
++        *outHeight = height;
++    }
++
++    std::vector<uint8_t> pixels(
++        size_t(width) * size_t(height) * 4u, 0u);
++
++    // SMPTE 75% color bars: 7 vertical bars in upper 2/3, and a lower
++    // reference strip with blue/black/magenta/black/cyan/black/gray.
++    const uint32_t barsHeight = std::max<uint32_t>(
++        1, (height * 2u) / 3u);
++    static const uint8_t kTopColors[7][3] = {
++        { 191, 191, 191 }, // gray
++        { 191, 191,   0 }, // yellow
++        {   0, 191, 191 }, // cyan
++        {   0, 191,   0 }, // green
++        { 191,   0, 191 }, // magenta
++        { 191,   0,   0 }, // red
++        {   0,   0, 191 }, // blue
++    };
++    static const uint8_t kBottomColors[7][3] = {
++        {   0,   0, 191 }, // blue
++        {   0,   0,   0 }, // black
++        { 191,   0, 191 }, // magenta
++        {   0,   0,   0 }, // black
++        {   0, 191, 191 }, // cyan
++        {   0,   0,   0 }, // black
++        { 191, 191, 191 }, // gray
++    };
++
++    for (uint32_t bar = 0; bar < 7; ++bar) {
++        const uint32_t x0 = (bar * width) / 7u;
++        const uint32_t x1 = ((bar + 1u) * width) / 7u;
++        for (uint32_t y = 0; y < height; ++y) {
++            const uint8_t * const color = y < barsHeight
++                ? kTopColors[bar]
++                : kBottomColors[bar];
++            for (uint32_t x = x0; x < x1; ++x) {
++                const size_t i = (size_t(y) * width + x) * 4u;
++                pixels[i + 0] = color[0];
++                pixels[i + 1] = color[1];
++                pixels[i + 2] = color[2];
++                pixels[i + 3] = 255;
++            }
++        }
++    }
++
++    const std::string text =
++        HdStProcTextureFormatTimecode(seconds, params.frameRate, outFrame);
++    if (outText) {
++        *outText = text;
++    }
++
++    if (params.showTimecode) {
++        uint32_t scale = std::max<uint32_t>(1, params.scale);
++        uint32_t padding = params.padding;
++        const uint32_t textColumns = static_cast<uint32_t>(text.size());
++        while (scale > 1u &&
++               (textColumns * 8u * scale + 2u * padding > width ||
++                8u * scale + 2u * padding > height)) {
++            --scale;
++        }
++        while (padding > 0u &&
++               (textColumns * 8u * scale + 2u * padding > width ||
++                8u * scale + 2u * padding > height)) {
++            --padding;
++        }
++
++        const int textWidth = int(textColumns) * 8 * int(scale);
++        const int textHeight = 8 * int(scale);
++        const int boxWidth = textWidth + 2 * int(padding);
++        const int boxHeight = textHeight + 2 * int(padding);
++        const int boxX = (int(width) - boxWidth) / 2;
++        const int lowerBandHeight = int(height - barsHeight);
++        const int boxY = std::max(
++            0,
++            int(barsHeight) + (lowerBandHeight - boxHeight) / 2);
++        const int originX = boxX + int(padding);
++        const int originY = boxY + int(padding);
++
++        const int clipX0 = std::max(0, boxX);
++        const int clipY0 = std::max(0, boxY);
++        const int clipX1 = std::min(int(width), boxX + boxWidth);
++        const int clipY1 = std::min(int(height), boxY + boxHeight);
++        for (int y = clipY0; y < clipY1; ++y) {
++            for (int x = clipX0; x < clipX1; ++x) {
++                const size_t i = (size_t(y) * width + size_t(x)) * 4u;
++                pixels[i + 0] = 0;
++                pixels[i + 1] = 0;
++                pixels[i + 2] = 0;
++                pixels[i + 3] = 255;
++            }
++        }
++
++        for (size_t ci = 0; ci < text.size(); ++ci) {
++            const uint8_t * const glyph = _GetGlyph8x8(text[ci]);
++            const int cellX = originX + int(ci) * 8 * int(scale);
++            for (int row = 0; row < 8; ++row) {
++                const uint8_t bits = glyph[row];
++                for (int col = 0; col < 8; ++col) {
++                    if (!(bits & (0x80u >> col))) {
++                        continue;
++                    }
++                    for (uint32_t sy = 0; sy < scale; ++sy) {
++                        const int py =
++                            originY + row * int(scale) + int(sy);
++                        if (py < 0 || py >= int(height)) {
++                            continue;
++                        }
++                        for (uint32_t sx = 0; sx < scale; ++sx) {
++                            const int px =
++                                cellX + col * int(scale) + int(sx);
++                            if (px < 0 || px >= int(width)) {
++                                continue;
++                            }
++                            const size_t i =
++                                (size_t(py) * width + size_t(px)) * 4u;
++                            pixels[i + 0] = 255;
++                            pixels[i + 1] = 255;
++                            pixels[i + 2] = 255;
++                            pixels[i + 3] = 255;
++                        }
++                    }
++                }
++            }
++        }
++    }
++
++    return pixels;
++}
++
++std::shared_ptr<HdStDynamicTextureResolver>
++HdStCreateProcTextureResolver(HdStProcTextureClock clock)
++{
++    if (!clock) {
++        auto start = std::make_shared<std::chrono::steady_clock::time_point>(
++            std::chrono::steady_clock::now());
++        clock = [start]() {
++            return std::chrono::duration<double>(
++                std::chrono::steady_clock::now() - *start).count();
++        };
++    }
++    return std::make_shared<ProcTextureResolver>(std::move(clock));
++}
++
++PXR_NAMESPACE_CLOSE_SCOPE
+diff --git a/pxr/imaging/hdSt/procTextureResolver.h b/pxr/imaging/hdSt/procTextureResolver.h
+new file mode 100644
+index 000000000..cf2feae85
+--- /dev/null
++++ b/pxr/imaging/hdSt/procTextureResolver.h
+@@ -0,0 +1,73 @@
++//
++// Copyright 2026 Pixar
++//
++// Licensed under the terms set forth in the LICENSE.txt file available at
++// https://openusd.org/license.
++//
++#ifndef PXR_IMAGING_HD_ST_PROC_TEXTURE_RESOLVER_H
++#define PXR_IMAGING_HD_ST_PROC_TEXTURE_RESOLVER_H
++
++#include "pxr/pxr.h"
++#include "pxr/imaging/hdSt/api.h"
++#include "pxr/imaging/hdSt/dynamicTextureResolver.h"
++
++#include <cstdint>
++#include <functional>
++#include <memory>
++#include <string>
++#include <vector>
++
++PXR_NAMESPACE_OPEN_SCOPE
++
++/// Parameters for the built-in procedural SMPTE bars/test pattern texture.
++///
++/// Query parameters accepted in a `proc-smpte://` texture path:
++/// - `fps`/`frameRate`: frame rate for timecode (default 24)
++/// - `width`, `height`: texture dimensions (default 640x360)
++/// - `scale`: bitmap glyph scale (default 4)
++/// - `padding`: timecode box padding in texels (default 12)
++/// - `time`: fixed time in seconds for deterministic/static output;
++///   when absent, elapsed wall-clock time drives the running timecode
++/// - `timecode`/`showTimecode`: `0`/`1` to hide/show the timecode overlay
++///
++/// Example: `proc-smpte://bars?fps=24&width=640&height=360`
++struct HdStProcTextureParams
++{
++    uint32_t width = 640;
++    uint32_t height = 360;
++    double frameRate = 24.0;
++    uint32_t scale = 4;
++    uint32_t padding = 12;
++    bool showTimecode = true;
++};
++
++/// Render an 8x8 bitmap timecode string for the given time and frame rate.
++HDST_API
++std::string HdStProcTextureFormatTimecode(
++    double seconds,
++    double frameRate,
++    uint64_t *frameOut = nullptr);
++
++/// Render SMPTE color bars with a centered bitmap timecode overlay as RGBA8.
++HDST_API
++std::vector<uint8_t> HdStProcTextureRenderRgba(
++    const HdStProcTextureParams &params,
++    double seconds,
++    uint32_t *outWidth = nullptr,
++    uint32_t *outHeight = nullptr,
++    std::string *outText = nullptr,
++    uint64_t *outFrame = nullptr);
++
++using HdStProcTextureClock = std::function<double()>;
++
++/// Create the built-in procedural texture resolver for `proc-smpte://` paths.
++///
++/// When \p clock is empty, elapsed steady-clock seconds since resolver creation
++/// are used. Supplying a clock is useful for deterministic tests.
++HDST_API
++std::shared_ptr<HdStDynamicTextureResolver> HdStCreateProcTextureResolver(
++    HdStProcTextureClock clock = {});
++
++PXR_NAMESPACE_CLOSE_SCOPE
++
++#endif // PXR_IMAGING_HD_ST_PROC_TEXTURE_RESOLVER_H
+diff --git a/pxr/imaging/hdSt/renderDelegate.cpp b/pxr/imaging/hdSt/renderDelegate.cpp
+index 97a6920c2..349afdb6e 100644
+--- a/pxr/imaging/hdSt/renderDelegate.cpp
++++ b/pxr/imaging/hdSt/renderDelegate.cpp
+@@ -21,10 +21,12 @@
+ #include "pxr/imaging/hdSt/mesh.h"
+ #include "pxr/imaging/hdSt/package.h"
+ #include "pxr/imaging/hdSt/points.h"
++#include "pxr/imaging/hdSt/procTextureResolver.h"
+ #include "pxr/imaging/hdSt/renderBuffer.h"
+ #include "pxr/imaging/hdSt/renderPass.h"
+ #include "pxr/imaging/hdSt/renderPassState.h"
+ #include "pxr/imaging/hdSt/renderParam.h"
++#include "pxr/imaging/hdSt/dynamicTextureResolver.h"
+ #include "pxr/imaging/hdSt/resourceRegistry.h"
+ #include "pxr/imaging/hdSt/sphere.h"
+ #include "pxr/imaging/hdSt/tokens.h"
+@@ -67,6 +69,10 @@ TF_DEFINE_ENV_SETTING(HDST_ENABLE_NATIVE_IMPLICITS, false,
+     "by Storm (e.g., spheres, cones) instead of converting them to meshes "
+     "via the implicit surface scene index.");
+ 
++TF_DEFINE_ENV_SETTING(HDST_ENABLE_PROC_TEXTURE_RESOLVER, true,
++    "Install the built-in procedural texture resolver for proc-smpte:// "
++    "material texture paths on Storm resource registries.");
++
+ namespace {
+ const TfTokenVector _SupportedRprimTypes()
+ {
+@@ -316,6 +322,14 @@ HdStRenderDelegate::SetDrivers(HdDriverVector const& drivers)
+ 
+     _resourceRegistry =
+         _HgiToResourceRegistryMap::GetInstance().GetOrCreateRegistry(_hgi);
++
++    // Install the built-in procedural test pattern resolver as a default,
++    // while still allowing hosts to override it with their own resolver.
++    if (TfGetEnvSetting(HDST_ENABLE_PROC_TEXTURE_RESOLVER) &&
++        !_resourceRegistry->GetDynamicTextureResolver()) {
++        _resourceRegistry->SetDynamicTextureResolver(
++            HdStCreateProcTextureResolver());
++    }
+ }
+ 
+ const TfTokenVector &
+@@ -601,6 +615,15 @@ HdStRenderDelegate::CommitResources(HdChangeTracker *tracker)
+     //     2) Commit resources to the GPU.
+     //     3) Update any scene-level acceleration structures.
+ 
++    // Optional session resolver hook: allow non-blocking per-frame
++    // preparation (e.g. prefetch/preroll or updating the current target time)
++    // before texture commit processing polls dynamic textures. No-op when no
++    // resolver is installed.
++    if (HdStDynamicTextureResolver *resolver =
++            _resourceRegistry->GetDynamicTextureResolver()) {
++        resolver->PrepareFrame();
++    }
++
+     // Commit all pending source data.
+     _resourceRegistry->Commit();
+ 
+diff --git a/pxr/imaging/hdSt/resourceRegistry.cpp b/pxr/imaging/hdSt/resourceRegistry.cpp
+index 12e5576a9..4f042204a 100644
+--- a/pxr/imaging/hdSt/resourceRegistry.cpp
++++ b/pxr/imaging/hdSt/resourceRegistry.cpp
+@@ -13,6 +13,7 @@
+ #include "pxr/imaging/hdSt/interleavedMemoryManager.h"
+ #include "pxr/imaging/hdSt/renderPassShader.h"
+ #include "pxr/imaging/hdSt/resourceRegistry.h"
++#include "pxr/imaging/hdSt/dynamicTextureResolver.h"
+ #include "pxr/imaging/hdSt/stagingBuffer.h"
+ #include "pxr/imaging/hdSt/vboMemoryManager.h"
+ #include "pxr/imaging/hdSt/vboSimpleMemoryManager.h"
+@@ -142,6 +143,13 @@ HdStResourceRegistry::HdStResourceRegistry(Hgi * const hgi)
+ {
+ }
+ 
++void
++HdStResourceRegistry::SetDynamicTextureResolver(
++    std::shared_ptr<HdStDynamicTextureResolver> resolver)
++{
++    _dynamicTextureResolver = std::move(resolver);
++}
++
+ HdStResourceRegistry::~HdStResourceRegistry()
+ {
+     // XXX Ideally all the HdInstanceRegistry would get destroy here and
+diff --git a/pxr/imaging/hdSt/resourceRegistry.h b/pxr/imaging/hdSt/resourceRegistry.h
+index 59f02d1ef..f3cf848e1 100644
+--- a/pxr/imaging/hdSt/resourceRegistry.h
++++ b/pxr/imaging/hdSt/resourceRegistry.h
+@@ -73,6 +73,7 @@ using HgiComputePipelineSharedPtr =
+     std::shared_ptr<HgiComputePipelineHandle>;
+ 
+ class HdStTextureIdentifier;
++class HdStDynamicTextureResolver;
+ class HdSamplerParameters;
+ class HdStStagingBuffer;
+ 
+@@ -132,6 +133,23 @@ public:
+     HDST_API
+     Hgi* GetHgi();
+ 
++    /// Install or replace the optional session-scoped dynamic/streaming
++    /// texture resolver.
++    ///
++    /// The resolver is owned by this registry (shared_ptr) and is queried by
++    /// hdSt's material network processing and commit path for the lifetime of
++    /// this session. It defaults to null; when null, all texture resolution
++    /// and update behavior is identical to stock hdSt. Set this before
++    /// rendering/commits begin; pass nullptr or an empty shared_ptr to remove
++    /// it. GetDynamicTextureResolver returns a non-owning pointer valid until
++    /// the next setter call/destruction.
++    HDST_API
++    void SetDynamicTextureResolver(
++        std::shared_ptr<HdStDynamicTextureResolver> resolver);
++    HdStDynamicTextureResolver* GetDynamicTextureResolver() const {
++        return _dynamicTextureResolver.get();
++    }
++
+     /// ------------------------------------------------------------------------
+     /// Texture allocation API
+     /// ------------------------------------------------------------------------
+@@ -747,6 +765,8 @@ private:
+     std::unique_ptr<HdStStagingBuffer> _stagingBuffer;
+ 
+     HdStRenderBufferPool _renderBufferPool;
++
++    std::shared_ptr<HdStDynamicTextureResolver> _dynamicTextureResolver;
+ };
+ 
+ 
+diff --git a/pxr/imaging/hdSt/testenv/testHdStDynamicTextureHooks.cpp b/pxr/imaging/hdSt/testenv/testHdStDynamicTextureHooks.cpp
+new file mode 100644
+index 000000000..0f56bb9a7
+--- /dev/null
++++ b/pxr/imaging/hdSt/testenv/testHdStDynamicTextureHooks.cpp
+@@ -0,0 +1,544 @@
++//
++// Copyright 2026 Pixar
++//
++// Licensed under the terms set forth in the LICENSE.txt file available at
++// https://openusd.org/license.
++//
++#include "pxr/pxr.h"
++
++#include "pxr/imaging/hdSt/dynamicTextureResolver.h"
++#include "pxr/imaging/hdSt/dynamicUvTextureImplementation.h"
++#include "pxr/imaging/hdSt/dynamicUvTextureObject.h"
++#include "pxr/imaging/hdSt/materialNetwork.h"
++#include "pxr/imaging/hdSt/renderDelegate.h"
++#include "pxr/imaging/hdSt/resourceRegistry.h"
++#include "pxr/imaging/hdSt/subtextureIdentifier.h"
++#include "pxr/imaging/hdSt/textureIdentifier.h"
++#include "pxr/imaging/hdSt/textureObject.h"
++#include "pxr/imaging/hdSt/textureObjectRegistry.h"
++#include "pxr/imaging/hdSt/unitTestGLDrawing.h"
++#include "pxr/imaging/hdSt/unitTestHelper.h"
++
++#include "pxr/imaging/hd/changeTracker.h"
++#include "pxr/imaging/hd/driver.h"
++#include "pxr/imaging/hd/material.h"
++#include "pxr/imaging/hd/renderIndex.h"
++#include "pxr/imaging/hd/tokens.h"
++#include "pxr/imaging/hgi/hgi.h"
++#include "pxr/imaging/hgi/tokens.h"
++
++#include "pxr/base/tf/errorMark.h"
++#include "pxr/base/vt/value.h"
++#include "pxr/usd/sdf/path.h"
++
++#include <iostream>
++#include <memory>
++#include <set>
++#include <string>
++
++PXR_NAMESPACE_USING_DIRECTIVE
++
++namespace
++{
++
++void
++_Check(bool condition, const char * const message)
++{
++    if (!condition) {
++        std::cout << "FAILED: " << message << std::endl;
++        exit(EXIT_FAILURE);
++    }
++}
++
++class TestDynamicUvTextureImplementation final
++    : public HdStDynamicUvTextureImplementation
++{
++public:
++    bool pollResult = false;
++    int loadCount = 0;
++    int commitCount = 0;
++    int pollCount = 0;
++    int destroyCount = 0;
++    int *prepareCount = nullptr;
++    int prepareCountAtPoll = -1;
++
++    HdStResourceRegistry *registryAtLoad = nullptr;
++    Hgi *hgiAtLoad = nullptr;
++    HdStResourceRegistry *registryAtCommit = nullptr;
++    Hgi *hgiAtCommit = nullptr;
++    HdStResourceRegistry *registryAtDestroy = nullptr;
++    Hgi *hgiAtDestroy = nullptr;
++
++    void Load(HdStDynamicUvTextureObject *texture) override
++    {
++        ++loadCount;
++        registryAtLoad = texture->GetResourceRegistry();
++        hgiAtLoad = texture->GetHgi();
++    }
++
++    void Commit(HdStDynamicUvTextureObject *texture) override
++    {
++        ++commitCount;
++        registryAtCommit = texture->GetResourceRegistry();
++        hgiAtCommit = texture->GetHgi();
++    }
++
++    bool IsValid(const HdStDynamicUvTextureObject *) override
++    {
++        return true;
++    }
++
++    bool PollForUpdate(HdStDynamicUvTextureObject *) override
++    {
++        ++pollCount;
++        if (prepareCount) {
++            prepareCountAtPoll = *prepareCount;
++        }
++        return pollResult;
++    }
++
++    void OnTextureObjectDestroyed(
++        HdStDynamicUvTextureObject *texture) override
++    {
++        ++destroyCount;
++        registryAtDestroy = texture->GetResourceRegistry();
++        hgiAtDestroy = texture->GetHgi();
++    }
++};
++
++class DefaultDynamicUvTextureImplementation final
++    : public HdStDynamicUvTextureImplementation
++{
++public:
++    int loadCount = 0;
++    int commitCount = 0;
++
++    void Load(HdStDynamicUvTextureObject *) override
++    {
++        ++loadCount;
++    }
++
++    void Commit(HdStDynamicUvTextureObject *) override
++    {
++        ++commitCount;
++    }
++
++    bool IsValid(const HdStDynamicUvTextureObject *) override
++    {
++        return true;
++    }
++};
++
++class TestDynamicSubtextureIdentifier final
++    : public HdStDynamicUvSubtextureIdentifier
++{
++public:
++    TestDynamicSubtextureIdentifier(
++        HdStDynamicUvTextureImplementation *implementation,
++        size_t hashKey)
++      : _implementation(implementation)
++      , _hashKey(hashKey)
++    {
++    }
++
++    std::unique_ptr<HdStSubtextureIdentifier> Clone() const override
++    {
++        return std::make_unique<TestDynamicSubtextureIdentifier>(
++            _implementation, _hashKey);
++    }
++
++    HdStDynamicUvTextureImplementation *GetTextureImplementation() const
++        override
++    {
++        return _implementation;
++    }
++
++protected:
++    ID _Hash() const override
++    {
++        return _hashKey;
++    }
++
++private:
++    HdStDynamicUvTextureImplementation *_implementation;
++    size_t _hashKey;
++};
++
++class TestDynamicTextureResolver final : public HdStDynamicTextureResolver
++{
++public:
++    int prepareCount = 0;
++    int resolveCount = 0;
++    std::string claimedPath;
++    HdStDynamicUvTextureImplementation *implementation = nullptr;
++
++    void PrepareFrame() override
++    {
++        ++prepareCount;
++    }
++
++    bool ResolveTextureIdentifier(
++        const std::string &filePath,
++        const VtValue &fallback,
++        HdStTextureIdentifier *outIdentifier) override
++    {
++        ++resolveCount;
++        if (filePath != claimedPath || !implementation) {
++            return false;
++        }
++
++        *outIdentifier = HdStTextureIdentifier(
++            TfToken(filePath),
++            std::make_unique<TestDynamicSubtextureIdentifier>(
++                implementation, /* hashKey = */ 1),
++            fallback);
++        return true;
++    }
++};
++
++bool
++_ProcessMaterialTexture(
++    HdStResourceRegistry * const registry,
++    const std::string &filePath,
++    HdStMaterialNetwork * const materialNetwork)
++{
++    HdMaterialNetworkMap materialMap;
++    HdMaterialNetwork &network =
++        materialMap.map[HdMaterialTerminalTokens->surface];
++
++    HdMaterialNode textureNode;
++    textureNode.path = SdfPath("/TestMaterial/Texture");
++    textureNode.identifier = TfToken("UsdUVTexture");
++    textureNode.parameters[TfToken("file")] = VtValue(filePath);
++
++    HdMaterialNode surfaceNode;
++    surfaceNode.path = SdfPath("/TestMaterial/Surface");
++    surfaceNode.identifier = TfToken("UsdPreviewSurface");
++
++    HdMaterialRelationship relationship;
++    relationship.inputId = textureNode.path;
++    relationship.inputName = TfToken("rgb");
++    relationship.outputId = surfaceNode.path;
++    relationship.outputName = TfToken("diffuseColor");
++
++    network.relationships.push_back(relationship);
++    network.nodes.push_back(textureNode);
++    network.nodes.push_back(surfaceNode);
++    materialMap.terminals.push_back(surfaceNode.path);
++
++    materialNetwork->ProcessMaterialNetwork(
++        SdfPath("/TestMaterial"), materialMap, registry);
++    return materialNetwork->GetTextureDescriptors().size() == 1;
++}
++
++void
++_TestRegistryResolverHook(HdStResourceRegistry * const registry)
++{
++    // A render delegate installs its default procedural resolver; a direct
++    // resource registry starts with no resolver (verified by
++    // testHdStProcTextureResolver).
++    _Check(registry->GetDynamicTextureResolver() != nullptr,
++           "render delegate must install default resolver");
++
++    auto resolver = std::make_shared<TestDynamicTextureResolver>();
++    registry->SetDynamicTextureResolver(resolver);
++    _Check(registry->GetDynamicTextureResolver() == resolver.get(),
++           "resource registry resolver setter/getter");
++
++    registry->SetDynamicTextureResolver(nullptr);
++    _Check(registry->GetDynamicTextureResolver() == nullptr,
++           "resource registry resolver can be cleared");
++}
++
++void
++_TestMaterialNetworkDispatch(HdStResourceRegistry * const registry)
++{
++    TestDynamicUvTextureImplementation implementation;
++    auto resolver = std::make_shared<TestDynamicTextureResolver>();
++    resolver->claimedPath = "dynamic://materialtexture";
++    resolver->implementation = &implementation;
++
++    HdStMaterialNetwork materialNetwork;
++
++    // With no resolver installed, stock static UV dispatch is unchanged.
++    registry->SetDynamicTextureResolver(nullptr);
++    _Check(_ProcessMaterialTexture(
++               registry, "stockTexture.png", &materialNetwork),
++           "stock texture descriptor was not produced");
++    {
++        HdStMaterialNetwork::TextureDescriptor const &desc =
++            materialNetwork.GetTextureDescriptors().front();
++        _Check(desc.type == HdStTextureType::Uv,
++               "stock texture must be UV type");
++        _Check(!desc.useTexturePrimToFindTexture,
++               "stock texture must not use texture prim lookup");
++        _Check(desc.textureId.GetFilePath() == TfToken("stockTexture.png"),
++               "stock texture file path");
++        _Check(dynamic_cast<const HdStDynamicUvSubtextureIdentifier *>(
++                   desc.textureId.GetSubtextureIdentifier()) == nullptr,
++               "stock texture must not have dynamic subtexture");
++        _Check(dynamic_cast<const HdStAssetUvSubtextureIdentifier *>(
++                   desc.textureId.GetSubtextureIdentifier()) != nullptr,
++               "stock texture must have asset UV subtexture");
++    }
++
++    // With a resolver installed, a claimed path produces a dynamic texture.
++    registry->SetDynamicTextureResolver(resolver);
++    int resolveCountBefore = resolver->resolveCount;
++    _Check(_ProcessMaterialTexture(
++               registry, resolver->claimedPath, &materialNetwork),
++           "resolved texture descriptor was not produced");
++    _Check(resolver->resolveCount == resolveCountBefore + 1,
++           "resolver must be called for texture file path");
++    {
++        HdStMaterialNetwork::TextureDescriptor const &desc =
++            materialNetwork.GetTextureDescriptors().front();
++        _Check(desc.type == HdStTextureType::Uv,
++               "resolved dynamic texture must stay UV type");
++        _Check(!desc.useTexturePrimToFindTexture,
++               "resolved dynamic texture must not use texture prim lookup");
++        _Check(desc.textureId.GetFilePath() ==
++                   TfToken(resolver->claimedPath),
++               "resolved dynamic texture file path");
++        const auto *subId =
++            dynamic_cast<const TestDynamicSubtextureIdentifier *>(
++                desc.textureId.GetSubtextureIdentifier());
++        _Check(subId != nullptr,
++               "resolved dynamic texture must have test subtexture");
++        _Check(subId->GetTextureImplementation() == &implementation,
++               "resolved dynamic texture implementation");
++    }
++
++    // A declined path falls through to stock static UV dispatch.
++    resolveCountBefore = resolver->resolveCount;
++    _Check(_ProcessMaterialTexture(
++               registry, "declinedTexture.png", &materialNetwork),
++           "declined texture descriptor was not produced");
++    _Check(resolver->resolveCount == resolveCountBefore + 1,
++           "resolver must be consulted for declined path");
++    {
++        HdStMaterialNetwork::TextureDescriptor const &desc =
++            materialNetwork.GetTextureDescriptors().front();
++        _Check(desc.type == HdStTextureType::Uv,
++               "declined texture must be UV type");
++        _Check(desc.textureId.GetFilePath() ==
++                   TfToken("declinedTexture.png"),
++               "declined texture file path");
++        _Check(dynamic_cast<const HdStAssetUvSubtextureIdentifier *>(
++                   desc.textureId.GetSubtextureIdentifier()) != nullptr,
++               "declined texture must have stock asset UV subtexture");
++    }
++
++    // A declined UDIM path falls through to stock UDIM dispatch.
++    _Check(_ProcessMaterialTexture(
++               registry, "uv.<UDIM>.png", &materialNetwork),
++           "declined UDIM descriptor was not produced");
++    {
++        HdStMaterialNetwork::TextureDescriptor const &desc =
++            materialNetwork.GetTextureDescriptors().front();
++        _Check(desc.type == HdStTextureType::Udim,
++               "declined UDIM texture must be Udim type");
++        _Check(desc.textureId.GetFilePath() == TfToken("uv.<UDIM>.png"),
++               "declined UDIM texture file path");
++        _Check(dynamic_cast<const HdStUdimSubtextureIdentifier *>(
++                   desc.textureId.GetSubtextureIdentifier()) != nullptr,
++               "declined UDIM texture must have stock Udim subtexture");
++    }
++
++    registry->SetDynamicTextureResolver(nullptr);
++}
++
++void
++_TestDynamicTextureLifecycle(
++    HdStResourceRegistry * const registry,
++    Hgi * const hgi)
++{
++    DefaultDynamicUvTextureImplementation defaultImpl;
++    _Check(!defaultImpl.PollForUpdate(nullptr),
++           "default PollForUpdate must return false");
++    defaultImpl.OnTextureObjectDestroyed(nullptr);
++
++    HdSt_TextureObjectRegistry textureRegistry(registry);
++    TestDynamicUvTextureImplementation implementation;
++
++    HdStTextureObjectSharedPtr object = textureRegistry.AllocateTextureObject(
++        HdStTextureIdentifier(
++            TfToken("dynamic://lifecycle"),
++            std::make_unique<TestDynamicSubtextureIdentifier>(
++                &implementation, /* hashKey = */ 2)),
++        HdStTextureType::Uv);
++    _Check(object != nullptr, "dynamic texture object allocation");
++    auto * const dynamicObject =
++        dynamic_cast<HdStDynamicUvTextureObject *>(object.get());
++    _Check(dynamicObject != nullptr,
++           "dynamic subtexture must allocate dynamic UV texture object");
++    _Check(dynamicObject->GetResourceRegistry() == registry,
++           "dynamic texture object resource registry accessor");
++    _Check(dynamicObject->GetHgi() == hgi,
++           "dynamic texture object Hgi accessor");
++
++    // First commit from the pending allocation.
++    std::set<HdStTextureObjectSharedPtr> committed = textureRegistry.Commit();
++    _Check(committed.count(object) == 1,
++           "new dynamic texture must be committed");
++    _Check(implementation.loadCount == 1 &&
++               implementation.commitCount == 1,
++           "new dynamic texture must be loaded and committed");
++    _Check(implementation.registryAtLoad == registry &&
++               implementation.hgiAtLoad == hgi,
++           "dynamic texture accessors during Load");
++    _Check(implementation.registryAtCommit == registry &&
++               implementation.hgiAtCommit == hgi,
++           "dynamic texture accessors during Commit");
++
++    // Poll returning false must not make the texture dirty.
++    implementation.pollResult = false;
++    int pollCountBefore = implementation.pollCount;
++    committed = textureRegistry.Commit();
++    _Check(implementation.pollCount == pollCountBefore + 1,
++           "PollForUpdate must be queried during commit");
++    _Check(committed.empty(),
++           "PollForUpdate false must not recommit texture");
++    _Check(implementation.loadCount == 1 &&
++               implementation.commitCount == 1,
++           "PollForUpdate false must not reload texture");
++
++    // Poll returning true drives Load/Commit for this cycle only.
++    implementation.pollResult = true;
++    pollCountBefore = implementation.pollCount;
++    committed = textureRegistry.Commit();
++    _Check(implementation.pollCount == pollCountBefore + 1,
++           "PollForUpdate true must be queried during commit");
++    _Check(committed.count(object) == 1,
++           "PollForUpdate true must recommit texture");
++    _Check(implementation.loadCount == 2 &&
++               implementation.commitCount == 2,
++           "PollForUpdate true must reload and commit texture");
++
++    // Returning false again must stop updates (no always-dirty behavior).
++    implementation.pollResult = false;
++    committed = textureRegistry.Commit();
++    _Check(committed.empty(),
++           "PollForUpdate false after update must not recommit");
++    _Check(implementation.loadCount == 2 &&
++               implementation.commitCount == 2,
++           "PollForUpdate false after update must not reload");
++
++    // Destroying the texture object invokes the destruction hook.
++    object.reset();
++    _Check(implementation.destroyCount == 0,
++           "OnTextureObjectDestroyed must not be called early");
++    textureRegistry.GarbageCollect();
++    _Check(implementation.destroyCount == 1,
++           "OnTextureObjectDestroyed must be called once on destruction");
++    _Check(implementation.registryAtDestroy == registry &&
++               implementation.hgiAtDestroy == hgi,
++           "dynamic texture accessors during OnTextureObjectDestroyed");
++}
++
++void
++_TestCommitResourcesPrepareFrame()
++{
++    std::unique_ptr<Hgi> hgi = Hgi::CreatePlatformDefaultHgi();
++    _Check(bool(hgi), "failed to create Hgi for CommitResources test");
++
++    HdDriver hgiDriver{
++        HgiTokens->renderDriver,
++        VtValue(hgi.get())};
++    HdStRenderDelegate renderDelegate;
++    std::unique_ptr<HdRenderIndex> renderIndex(
++        HdRenderIndex::New(&renderDelegate, {&hgiDriver}));
++    _Check(bool(renderIndex),
++           "failed to create render index for CommitResources test");
++
++    auto registry = std::static_pointer_cast<HdStResourceRegistry>(
++        renderIndex->GetResourceRegistry());
++    _Check(bool(registry),
++           "failed to get resource registry for CommitResources test");
++
++    TestDynamicUvTextureImplementation implementation;
++    auto resolver = std::make_shared<TestDynamicTextureResolver>();
++    resolver->claimedPath = "dynamic://commitresources";
++    resolver->implementation = &implementation;
++    implementation.pollResult = true;
++    implementation.prepareCount = &resolver->prepareCount;
++
++    registry->SetDynamicTextureResolver(resolver);
++    HdStTextureObjectSharedPtr object = registry->AllocateTextureObject(
++        HdStTextureIdentifier(
++            TfToken("dynamic://commitresources"),
++            std::make_unique<TestDynamicSubtextureIdentifier>(
++                &implementation, /* hashKey = */ 3)),
++        HdStTextureType::Uv);
++    _Check(object != nullptr,
++           "dynamic texture allocation before CommitResources");
++    _Check(resolver->prepareCount == 0,
++           "PrepareFrame must not be called before CommitResources");
++
++    renderDelegate.CommitResources(&renderIndex->GetChangeTracker());
++    _Check(resolver->prepareCount == 1,
++           "CommitResources must call PrepareFrame once");
++    _Check(implementation.prepareCountAtPoll == 1,
++           "PrepareFrame must run before dynamic texture polling");
++    _Check(implementation.loadCount == 1 &&
++               implementation.commitCount == 1,
++           "dynamic texture must commit during CommitResources");
++
++    renderDelegate.CommitResources(&renderIndex->GetChangeTracker());
++    _Check(resolver->prepareCount == 2,
++           "each CommitResources must call PrepareFrame");
++    _Check(implementation.prepareCountAtPoll == 2,
++           "PrepareFrame must run before each poll cycle");
++    _Check(implementation.loadCount == 2 &&
++               implementation.commitCount == 2,
++           "dynamic texture must recommit during CommitResources");
++}
++
++class My_TestGLDrawing final : public HdSt_UnitTestGLDrawing
++{
++public:
++    void InitTest() override
++    {
++        _driver = std::make_unique<HdSt_TextureTestDriver>();
++    }
++
++    void DrawTest() override
++    {
++        std::cout << "DrawTest not supported" << std::endl;
++        exit(EXIT_FAILURE);
++    }
++
++    void OffscreenTest() override
++    {
++        HdStResourceRegistrySharedPtr const &registry =
++            _driver->GetResourceRegistry();
++        _Check(bool(registry), "texture test resource registry");
++
++        _TestRegistryResolverHook(registry.get());
++        _TestMaterialNetworkDispatch(registry.get());
++        _TestDynamicTextureLifecycle(registry.get(), _driver->GetHgi());
++        _TestCommitResourcesPrepareFrame();
++    }
++
++private:
++    std::unique_ptr<HdSt_TextureTestDriver> _driver;
++};
++
++} // namespace
++
++int
++main(int argc, char *argv[])
++{
++    TfErrorMark errorMark;
++
++    My_TestGLDrawing driver;
++    driver.RunTest(argc, argv);
++
++    if (errorMark.IsClean()) {
++        std::cout << "OK" << std::endl;
++        return EXIT_SUCCESS;
++    }
++
++    std::cout << "FAILED" << std::endl;
++    return EXIT_FAILURE;
++}
+diff --git a/pxr/imaging/hdSt/testenv/testHdStProcTextureResolver.cpp b/pxr/imaging/hdSt/testenv/testHdStProcTextureResolver.cpp
+new file mode 100644
+index 000000000..7b08b2767
+--- /dev/null
++++ b/pxr/imaging/hdSt/testenv/testHdStProcTextureResolver.cpp
+@@ -0,0 +1,356 @@
++//
++// Copyright 2026 Pixar
++//
++// Licensed under the terms set forth in the LICENSE.txt file available at
++// https://openusd.org/license.
++//
++#include "pxr/pxr.h"
++
++#include "pxr/imaging/hdSt/procTextureResolver.h"
++
++#include "pxr/imaging/hdSt/dynamicUvTextureImplementation.h"
++#include "pxr/imaging/hdSt/dynamicUvTextureObject.h"
++#include "pxr/imaging/hdSt/renderDelegate.h"
++#include "pxr/imaging/hdSt/resourceRegistry.h"
++#include "pxr/imaging/hdSt/subtextureIdentifier.h"
++#include "pxr/imaging/hdSt/textureIdentifier.h"
++#include "pxr/imaging/hdSt/textureObject.h"
++#include "pxr/imaging/hdSt/textureObjectRegistry.h"
++#include "pxr/imaging/hdSt/unitTestGLDrawing.h"
++#include "pxr/imaging/hdSt/unitTestHelper.h"
++
++#include "pxr/imaging/hd/driver.h"
++#include "pxr/imaging/hd/renderIndex.h"
++#include "pxr/imaging/hgi/hgi.h"
++#include "pxr/imaging/hgi/texture.h"
++#include "pxr/imaging/hgi/tokens.h"
++
++#include "pxr/base/tf/errorMark.h"
++#include "pxr/base/vt/value.h"
++
++#include <cmath>
++#include <cstdlib>
++#include <iostream>
++#include <memory>
++#include <set>
++#include <string>
++#include <vector>
++
++PXR_NAMESPACE_USING_DIRECTIVE
++
++namespace
++{
++
++void
++_Check(bool condition, const char * const message)
++{
++    if (!condition) {
++        std::cout << "FAILED: " << message << std::endl;
++        exit(EXIT_FAILURE);
++    }
++}
++
++void
++_CheckPixel(
++    const std::vector<uint8_t> &pixels,
++    uint32_t width,
++    uint32_t x,
++    uint32_t y,
++    uint8_t r,
++    uint8_t g,
++    uint8_t b,
++    const char * const message)
++{
++    const size_t i = (size_t(y) * width + x) * 4u;
++    _Check(i + 3 < pixels.size(), message);
++    _Check(
++        pixels[i + 0] == r && pixels[i + 1] == g &&
++            pixels[i + 2] == b && pixels[i + 3] == 255,
++        message);
++}
++
++void
++_TestTimecodeFormatting()
++{
++    _Check(HdStProcTextureFormatTimecode(0.0, 24.0) ==
++               "00:00:00:00",
++           "timecode at zero");
++    _Check(HdStProcTextureFormatTimecode(0.5, 24.0) ==
++               "00:00:00:12",
++           "timecode at half second 24fps");
++    _Check(HdStProcTextureFormatTimecode(1.5, 24.0) ==
++               "00:00:01:12",
++           "timecode at 1.5 seconds 24fps");
++    _Check(HdStProcTextureFormatTimecode(3661.25, 24.0) ==
++               "01:01:01:06",
++           "timecode hours/minutes/seconds/frames");
++    _Check(HdStProcTextureFormatTimecode(-5.0, 24.0) ==
++               "00:00:00:00",
++           "negative timecode clamps to zero");
++
++    uint64_t frame = 999;
++    const std::string text =
++        HdStProcTextureFormatTimecode(0.5, 24.0, &frame);
++    _Check(text == "00:00:00:12" && frame == 12,
++           "timecode frame output");
++}
++
++void
++_TestRenderSmpteBars()
++{
++    HdStProcTextureParams params;
++    params.width = 280;
++    params.height = 158;
++    params.scale = 2;
++    params.padding = 4;
++
++    uint32_t width = 0;
++    uint32_t height = 0;
++    std::string text;
++    uint64_t frame = 0;
++    std::vector<uint8_t> pixels = HdStProcTextureRenderRgba(
++        params, 0.5, &width, &height, &text, &frame);
++    _Check(width == 280 && height == 158,
++           "rendered SMPTE dimensions");
++    _Check(pixels.size() == size_t(width) * height * 4u,
++           "rendered SMPTE byte size");
++    _Check(text == "00:00:00:12" && frame == 12,
++           "rendered SMPTE timecode");
++
++    const uint32_t topY = height / 4u;
++    const uint32_t barWidth = width / 7u;
++    _CheckPixel(pixels, width, barWidth / 2, topY,
++                191, 191, 191, "top gray bar");
++    _CheckPixel(pixels, width, barWidth + barWidth / 2, topY,
++                191, 191, 0, "top yellow bar");
++    _CheckPixel(pixels, width, 2 * barWidth + barWidth / 2, topY,
++                0, 191, 191, "top cyan bar");
++    _CheckPixel(pixels, width, 3 * barWidth + barWidth / 2, topY,
++                0, 191, 0, "top green bar");
++    _CheckPixel(pixels, width, 4 * barWidth + barWidth / 2, topY,
++                191, 0, 191, "top magenta bar");
++    _CheckPixel(pixels, width, 5 * barWidth + barWidth / 2, topY,
++                191, 0, 0, "top red bar");
++    _CheckPixel(pixels, width, 6 * barWidth + barWidth / 2, topY,
++                0, 0, 191, "top blue bar");
++
++    const uint32_t bottomY = height - 2u;
++    _CheckPixel(pixels, width, barWidth / 2, bottomY,
++                0, 0, 191, "bottom blue bar");
++    _CheckPixel(pixels, width, barWidth + barWidth / 2, bottomY,
++                0, 0, 0, "bottom black bar");
++    _CheckPixel(pixels, width, 6 * barWidth + barWidth / 2, bottomY,
++                191, 191, 191, "bottom gray bar");
++
++    // The timecode overlay must add white glyph pixels and change with time.
++    bool hasWhitePixel = false;
++    for (size_t i = 0; i + 3 < pixels.size(); i += 4u) {
++        if (pixels[i] == 255 && pixels[i + 1] == 255 &&
++            pixels[i + 2] == 255) {
++            hasWhitePixel = true;
++            break;
++        }
++    }
++    _Check(hasWhitePixel, "timecode overlay glyph pixels");
++
++    std::vector<uint8_t> samePixels = HdStProcTextureRenderRgba(
++        params, 0.5);
++    _Check(samePixels == pixels, "deterministic SMPTE rendering");
++
++    std::vector<uint8_t> nextPixels = HdStProcTextureRenderRgba(
++        params, 1.0 / 24.0);
++    _Check(nextPixels != pixels,
++           "SMPTE rendering changes with timecode frame");
++
++    params.showTimecode = false;
++    std::vector<uint8_t> noOverlayPixels =
++        HdStProcTextureRenderRgba(params, 0.5);
++    _Check(noOverlayPixels != pixels,
++           "disabling timecode removes overlay");
++    _CheckPixel(noOverlayPixels, width, width / 2, height - 4u,
++                0, 0, 0, "bottom center bar without overlay");
++}
++
++void
++_TestResolverAndDynamicTexture(HdStResourceRegistry * const registry)
++{
++    double fakeTime = 0.0;
++    auto resolver = HdStCreateProcTextureResolver(
++        [&fakeTime]() { return fakeTime; });
++    _Check(bool(resolver), "create procedural texture resolver");
++
++    HdStTextureIdentifier stockId;
++    const VtValue emptyFallback;
++    _Check(!resolver->ResolveTextureIdentifier(
++               "stockTexture.png", emptyFallback, &stockId),
++           "procedural resolver declines stock texture path");
++    _Check(!resolver->ResolveTextureIdentifier(
++               "proc-smpte://bars?width=0", emptyFallback, &stockId),
++           "procedural resolver declines invalid parameters");
++
++    HdStTextureIdentifier textureId;
++    _Check(resolver->ResolveTextureIdentifier(
++               "proc-smpte://bars?fps=24&width=64&height=36&scale=1&padding=2",
++               emptyFallback, &textureId),
++           "procedural resolver claims SMPTE path");
++    _Check(textureId.GetFilePath() ==
++               TfToken("proc-smpte://bars?fps=24&width=64&height=36"
++                       "&scale=1&padding=2"),
++           "procedural texture identifier keeps path");
++    const auto *subId =
++        dynamic_cast<const HdStDynamicUvSubtextureIdentifier *>(
++            textureId.GetSubtextureIdentifier());
++    _Check(subId != nullptr && subId->GetTextureImplementation() != nullptr,
++           "procedural identifier carries dynamic implementation");
++
++    HdSt_TextureObjectRegistry textureRegistry(registry);
++    HdStTextureObjectSharedPtr object = textureRegistry.AllocateTextureObject(
++        textureId, HdStTextureType::Uv);
++    _Check(bool(object), "allocate procedural dynamic texture");
++    auto * const dynamicObject =
++        dynamic_cast<HdStDynamicUvTextureObject *>(object.get());
++    _Check(dynamicObject != nullptr,
++           "procedural texture allocates dynamic UV object");
++
++    resolver->PrepareFrame();
++    std::set<HdStTextureObjectSharedPtr> committed = textureRegistry.Commit();
++    _Check(committed.count(object) == 1,
++           "procedural texture first commit");
++    _Check(bool(dynamicObject->GetTexture()) && dynamicObject->IsValid(),
++           "procedural texture creates Hgi texture");
++    _Check(
++        dynamicObject->GetTexture()->GetDescriptor().dimensions ==
++            GfVec3i(64, 36, 1),
++        "procedural texture Hgi dimensions");
++
++    // Same time: PollForUpdate returns false and no reload happens.
++    resolver->PrepareFrame();
++    committed = textureRegistry.Commit();
++    _Check(committed.empty(),
++           "unchanged timecode frame must not recommit");
++
++    // Advance fake time by one frame: PollForUpdate returns true.
++    fakeTime = 1.0 / 24.0;
++    resolver->PrepareFrame();
++    committed = textureRegistry.Commit();
++    _Check(committed.count(object) == 1,
++           "new timecode frame must recommit");
++    _Check(bool(dynamicObject->GetTexture()) && dynamicObject->IsValid(),
++           "procedural texture stays valid after update");
++
++    committed.clear();
++    object.reset();
++    textureRegistry.GarbageCollect();
++
++    // Fixed `time` parameter is deterministic and never polls dirty.
++    HdStTextureIdentifier fixedId;
++    _Check(resolver->ResolveTextureIdentifier(
++               "proc-smpte://bars?fps=24&width=32&height=18&scale=1"
++               "&padding=0&time=1.5",
++               emptyFallback, &fixedId),
++           "procedural resolver claims fixed-time path");
++    HdStTextureObjectSharedPtr fixedObject =
++        textureRegistry.AllocateTextureObject(fixedId, HdStTextureType::Uv);
++    _Check(bool(fixedObject), "allocate fixed-time texture");
++    fakeTime = 2.0;
++    resolver->PrepareFrame();
++    committed = textureRegistry.Commit();
++    _Check(committed.count(fixedObject) == 1,
++           "fixed-time texture first commit");
++    fakeTime = 3.0;
++    resolver->PrepareFrame();
++    committed = textureRegistry.Commit();
++    _Check(committed.empty(),
++           "fixed-time texture does not update with clock");
++
++    // Destroy remaining dynamic object and clean up.
++    fixedObject.reset();
++    textureRegistry.GarbageCollect();
++}
++
++void
++_TestDefaultResolverInstalledByRenderDelegate()
++{
++    std::unique_ptr<Hgi> hgi = Hgi::CreatePlatformDefaultHgi();
++    _Check(bool(hgi), "create Hgi for default resolver test");
++
++    {
++        HdStResourceRegistry directRegistry(hgi.get());
++        _Check(directRegistry.GetDynamicTextureResolver() == nullptr,
++               "direct resource registry defaults to no resolver");
++    }
++
++    HdDriver hgiDriver{
++        HgiTokens->renderDriver,
++        VtValue(hgi.get())};
++    HdStRenderDelegate renderDelegate;
++    std::unique_ptr<HdRenderIndex> renderIndex(
++        HdRenderIndex::New(&renderDelegate, {&hgiDriver}));
++    _Check(bool(renderIndex),
++           "create render index for default resolver test");
++
++    auto registry = std::static_pointer_cast<HdStResourceRegistry>(
++        renderIndex->GetResourceRegistry());
++    _Check(bool(registry),
++           "get resource registry for default resolver test");
++    HdStDynamicTextureResolver * const resolver =
++        registry->GetDynamicTextureResolver();
++    _Check(resolver != nullptr,
++           "HdStRenderDelegate installs default procedural resolver");
++
++    HdStTextureIdentifier id;
++    const VtValue fallback;
++    _Check(resolver->ResolveTextureIdentifier(
++               "proc-smpte://bars?fps=24&width=64&height=36&time=0",
++               fallback, &id),
++           "default resolver claims proc-smpte path");
++    _Check(!resolver->ResolveTextureIdentifier(
++               "stockTexture.png", fallback, &id),
++           "default resolver declines stock texture path");
++}
++
++class My_TestGLDrawing final : public HdSt_UnitTestGLDrawing
++{
++public:
++    void InitTest() override
++    {
++        _driver = std::make_unique<HdSt_TextureTestDriver>();
++    }
++
++    void DrawTest() override
++    {
++        std::cout << "DrawTest not supported" << std::endl;
++        exit(EXIT_FAILURE);
++    }
++
++    void OffscreenTest() override
++    {
++        _TestTimecodeFormatting();
++        _TestRenderSmpteBars();
++        _TestResolverAndDynamicTexture(
++            _driver->GetResourceRegistry().get());
++        _TestDefaultResolverInstalledByRenderDelegate();
++    }
++
++private:
++    std::unique_ptr<HdSt_TextureTestDriver> _driver;
++};
++
++} // namespace
++
++int
++main(int argc, char *argv[])
++{
++    TfErrorMark errorMark;
++
++    My_TestGLDrawing driver;
++    driver.RunTest(argc, argv);
++
++    if (errorMark.IsClean()) {
++        std::cout << "OK" << std::endl;
++        return EXIT_SUCCESS;
++    }
++
++    std::cout << "FAILED" << std::endl;
++    return EXIT_FAILURE;
++}
+diff --git a/pxr/imaging/hdSt/textureObjectRegistry.cpp b/pxr/imaging/hdSt/textureObjectRegistry.cpp
+index 1144675e0..b931f6ab7 100644
+--- a/pxr/imaging/hdSt/textureObjectRegistry.cpp
++++ b/pxr/imaging/hdSt/textureObjectRegistry.cpp
+@@ -12,6 +12,7 @@
+ #include "pxr/imaging/hdSt/textureObject.h"
+ #include "pxr/imaging/hdSt/udimTextureObject.h"
+ #include "pxr/imaging/hdSt/dynamicUvTextureObject.h"
++#include "pxr/imaging/hdSt/dynamicUvTextureImplementation.h"
+ #include "pxr/imaging/hdSt/subtextureIdentifier.h"
+ #include "pxr/imaging/hdSt/textureIdentifier.h"
+ #include "pxr/imaging/hf/perfLog.h"
+@@ -236,6 +237,35 @@ HdSt_TextureObjectRegistry::Commit()
+     // Also record all textures explicitly marked dirty.
+     _Uniquify(_dirtyTextures, &result);
+ 
++    // Poll dynamic UV textures for content/readiness-driven updates. This is
++    // deliberately not an unconditional always-dirty pass: each
++    // HdStDynamicUvTextureImplementation decides via PollForUpdate() whether
++    // this cycle needs Load()/Commit() (e.g. a new content generation became
++    // ready or a visible fallback transition occurred). Implementations that
++    // do not opt in inherit the default false and keep stock behavior: only
++    // textures marked dirty through usual allocation/mark-dirty paths load or
++    // commit. PollForUpdate is non-blocking and runs on the render thread.
++    for (const auto &entry : _textureObjectRegistry) {
++        const HdStTextureObjectSharedPtr &textureObject = entry.second.value;
++        if (!textureObject) {
++            continue;
++        }
++        if (HdStDynamicUvTextureObject * const dynamicObject =
++                dynamic_cast<HdStDynamicUvTextureObject *>(textureObject.get())) {
++            const HdStSubtextureIdentifier * const subId =
++                dynamicObject->GetTextureIdentifier().GetSubtextureIdentifier();
++            if (const auto *dynamicSub =
++                    dynamic_cast<const HdStDynamicUvSubtextureIdentifier *>(subId)) {
++                if (HdStDynamicUvTextureImplementation * const impl =
++                        dynamicSub->GetTextureImplementation()) {
++                    if (impl->PollForUpdate(dynamicObject)) {
++                        result.insert(textureObject);
++                    }
++                }
++            }
++        }
++    }
++
+     {
+         TRACE_FUNCTION_SCOPE("Loading textures");
+         TF_DESCRIBE_SCOPE("Loading %zu textures", result.size());
+diff --git a/pxr/usdImaging/bin/testusdview/CMakeLists.txt b/pxr/usdImaging/bin/testusdview/CMakeLists.txt
+index 32cd121e1..5a5d963b9 100644
+--- a/pxr/usdImaging/bin/testusdview/CMakeLists.txt
++++ b/pxr/usdImaging/bin/testusdview/CMakeLists.txt
+@@ -316,6 +316,15 @@ pxr_register_test(testUsdviewMeshBounds
+     EXPECTED_RETURN_CODE 0
+ )
+ 
++pxr_register_test(testUsdviewDynamicTexture
++    PYTHON
++    COMMAND "${CMAKE_INSTALL_PREFIX}/bin/testusdview --testScript testUsdviewDynamicTexture.py smpteBars.usda"
++    TESTENV testenv/testUsdviewDynamicTexture
++    EXPECTED_RETURN_CODE 0
++    ENV
++        PXR_USDVIEW_SUPPRESS_STATE_SAVING=1
++)
++
+ pxr_register_test(testUsdviewFreeCamera
+     PYTHON
+     COMMAND "${CMAKE_INSTALL_PREFIX}/bin/testusdview --testScript testUsdviewFreeCamera.py Block.usda"
+diff --git a/pxr/usdImaging/bin/testusdview/testenv/testUsdviewDynamicTexture/smpteBars.usda b/pxr/usdImaging/bin/testusdview/testenv/testUsdviewDynamicTexture/smpteBars.usda
+new file mode 100644
+index 000000000..0201939a1
+--- /dev/null
++++ b/pxr/usdImaging/bin/testusdview/testenv/testUsdviewDynamicTexture/smpteBars.usda
+@@ -0,0 +1,79 @@
++#usda 1.0
++(
++    defaultPrim = "World"
++    framesPerSecond = 24
++    startTimeCode = 1
++    endTimeCode = 120
++    timeCodesPerSecond = 24
++    upAxis = "Y"
++)
++
++def Xform "World"
++{
++    def Scope "Materials"
++    {
++        def Material "SmpteMaterial"
++        {
++            token outputs:surface.connect = </World/Materials/SmpteMaterial/PreviewSurface.outputs:surface>
++
++            def Shader "PreviewSurface"
++            {
++                uniform token info:id = "UsdPreviewSurface"
++                color3f inputs:diffuseColor.connect = </World/Materials/SmpteMaterial/DiffuseTexture.outputs:rgb>
++                float inputs:roughness = 1.0
++                token outputs:surface
++            }
++
++            def Shader "DiffuseTexture"
++            {
++                uniform token info:id = "UsdUVTexture"
++                asset inputs:file = @proc-smpte://bars?fps=24&width=640&height=360&scale=4&padding=12@
++                float2 inputs:st.connect = </World/Materials/SmpteMaterial/PrimvarReader.outputs:result>
++                token inputs:wrapS = "clamp"
++                token inputs:wrapT = "clamp"
++                float3 outputs:rgb
++            }
++
++            def Shader "PrimvarReader"
++            {
++                uniform token info:id = "UsdPrimvarReader_float2"
++                token inputs:varname = "st"
++                float2 outputs:result
++            }
++        }
++    }
++
++    def Mesh "Card" (
++        prepend apiSchemas = ["MaterialBindingAPI"]
++    )
++    {
++        uniform bool doubleSided = 1
++        float3[] extent = [(-1.7, -0.95625, 0), (1.7, 0.95625, 0)]
++        int[] faceVertexCounts = [4]
++        int[] faceVertexIndices = [0, 1, 2, 3]
++        rel material:binding = </World/Materials/SmpteMaterial>
++        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)] (
++            interpolation = "vertex"
++        )
++        point3f[] points = [(-1.7, -0.95625, 0), (1.7, -0.95625, 0), (1.7, 0.95625, 0), (-1.7, 0.95625, 0)]
++        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
++            interpolation = "vertex"
++        )
++        uniform token subdivisionScheme = "none"
++    }
++
++    def DomeLight "DomeLight"
++    {
++        float inputs:intensity = 1.0
++    }
++
++    def Camera "main_cam"
++    {
++        float2 clippingRange = (0.1, 100)
++        float focalLength = 50
++        float horizontalAperture = 36
++        float verticalAperture = 20.25
++        float3 xformOp:translate = (0, 0, 8)
++        uniform token[] xformOpOrder = ["xformOp:translate"]
++    }
++}
+diff --git a/pxr/usdImaging/bin/testusdview/testenv/testUsdviewDynamicTexture/testUsdviewDynamicTexture.py b/pxr/usdImaging/bin/testusdview/testenv/testUsdviewDynamicTexture/testUsdviewDynamicTexture.py
+new file mode 100644
+index 000000000..2d623ddee
+--- /dev/null
++++ b/pxr/usdImaging/bin/testusdview/testenv/testUsdviewDynamicTexture/testUsdviewDynamicTexture.py
+@@ -0,0 +1,68 @@
++#!/pxrpythonsubst
++#
++# Copyright 2026 Pixar
++#
++# Licensed under the terms set forth in the LICENSE.txt file available at
++# https://openusd.org/license.
++#
++
++import time
++
++from pxr.Usdviewq.qt import QtWidgets
++
++def _processEvents(appController, iterations=10):
++    for _ in range(iterations):
++        QtWidgets.QApplication.processEvents()
++
++def _samplePixel(image, xFraction, yFraction):
++    width = image.width()
++    height = image.height()
++    x = max(0, min(width - 1, int(xFraction * width)))
++    y = max(0, min(height - 1, int(yFraction * height)))
++    color = image.pixelColor(x, y)
++    return (color.red(), color.green(), color.blue())
++
++def testUsdviewInputFunction(appController):
++    appController._dataModel.viewSettings.showBBoxes = False
++    appController._dataModel.viewSettings.showHUD = False
++    _processEvents(appController)
++
++    appController.setFrame(1)
++    appController._takeShot("frame1.png", waitForConvergence=True)
++    frame1 = appController.GrabViewportShot()
++
++    # The card fills most of the view; sample the center of several top bars.
++    # Lighting may scale the values, but the bars must remain strongly
++    # distinct and include colored bars rather than a uniform/black image.
++    samples = [
++        _samplePixel(frame1, 0.22, 0.30),
++        _samplePixel(frame1, 0.36, 0.30),
++        _samplePixel(frame1, 0.50, 0.30),
++        _samplePixel(frame1, 0.64, 0.30),
++        _samplePixel(frame1, 0.78, 0.30),
++    ]
++    maxChannelValues = [max(p) for p in samples]
++    assert all(v > 32 for v in maxChannelValues), (
++        "Expected visible SMPTE bars, got samples %r" % (samples,))
++    assert len(set(samples)) >= 3, (
++        "Expected distinct color bars, got samples %r" % (samples,))
++
++    # Let wall-clock time advance, then force a new render at another frame.
++    # The running timecode overlay must change while the bars stay in place.
++    time.sleep(0.25)
++    appController.setFrame(2)
++    _processEvents(appController)
++    appController._takeShot("frame2.png", waitForConvergence=True)
++    frame2 = appController.GrabViewportShot()
++
++    changed = False
++    for y in range(int(frame1.height() * 0.60),
++                   int(frame1.height() * 0.80)):
++        for x in range(int(frame1.width() * 0.25),
++                       int(frame1.width() * 0.75)):
++            if frame1.pixelColor(x, y) != frame2.pixelColor(x, y):
++                changed = True
++                break
++        if changed:
++            break
++    assert changed, "Expected running timecode overlay to change over time"

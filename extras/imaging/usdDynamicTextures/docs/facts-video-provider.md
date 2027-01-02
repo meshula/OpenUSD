@@ -1,0 +1,8 @@
+# Facts
+
+## f-dyntex-video-provider
+- category: architecture
+- tags: dyntex,video,avfoundation,videotoolbox,metal,zero-copy,provider
+- about: t-video-provider
+
+Completed t-video-provider. Added include/usdDynamicTextures/FileVideoProvider.h + src/video/FileVideoProvider.mm (ARC ObjC++ on Apple), registered by RegisterFileVideoProvider (file-video/video keys plus .mov/.mp4/.m4v/.qt extension resolution). FileVideoSource opens AVURLAsset/track metadata synchronously, decodes on a per-source worker with bounded coalescing queue/Flush epoch cancellation, caches frames, reuses generations on cache hits, reports Pending/Ready/Unavailable/Failed and callbacks, exposes timing/advisory hints and stats. Zero-copy leases return Metal GpuTexturePayload handleType CVPixelBuffer with owner retaining decoded IOSurface-backed CVPixelBuffer, Immediate completion, biplanar Color planeCount=2 YCbCr metadata (Rec709/BT709/Limited/TopLeft/420v or 422v). CPU fallback backend=cpu returns RGBA8 CpuTexturePayload; automatic CPU retry option. Added testdata/file_video_h264.mov (24f 64x48 H264 Main 420) and file_video_prores.mov (12f 64x48 ProRes 422) + dyntex_file_video_provider_smoke (116+ checks: resolution/diagnostics, H264+ProRes GPU leases/IOSurface, scheduler playback/no-change/lookahead/target advance/scrub/Flush/NotifyLeaseComplete, nonblocking Prefetch/TryAcquire, held-lease lifetime across cache eviction, CPU RGBA pixels, out-of-range fallback/recovery, independent same-file sources). ./scripts/build.sh passes 8/8 CTests. Docs docs/file-video-provider.md. Next: t-video-storm must import GpuTexturePayload into HgiMetal/Storm and add GPU completion fence/render proof; alpha/reduced-res/proxy not yet implemented.

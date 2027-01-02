@@ -1,0 +1,53 @@
+-- glslfx version 0.1
+
+-- configuration
+{
+    "techniques": {
+        "default": {
+            "videoTextureYCbCrToRGBA": {
+                "source": [ "VideoTexture.YCbCrToRGBA" ]
+            }
+        }
+    }
+}
+
+--- --------------------------------------------------------------------------
+-- glsl VideoTexture.YCbCrToRGBA
+
+// Convert 8-bit video-range biplanar YCbCr (4:2:0 or 4:2:2) to RGBA.
+// Inputs are Hgi UNorm8 plane textures fetched as normalized [0,1] values;
+// output is a half-float RGBA texture sampled by Storm's UsdUVTexture path.
+vec3 YCbCrToRGB(float y, float cb, float cr)
+{
+    float yn = (y * 255.0 - 16.0) / (235.0 - 16.0);
+    float cbn = (cb - 0.5) * (255.0 / (240.0 - 16.0));
+    float crn = (cr - 0.5) * (255.0 / (240.0 - 16.0));
+
+    // BT.709
+    float r = yn + 1.5748 * crn;
+    float g = yn - 0.1873 * cbn - 0.4681 * crn;
+    float b = yn + 1.8556 * cbn;
+    return clamp(vec3(r, g, b), 0.0, 1.0);
+}
+
+void main(void)
+{
+    ivec2 outCoords = ivec2(hd_GlobalInvocationID.xy);
+    ivec2 outDims = HgiGetSize_outTexture();
+    if (outCoords.x >= outDims.x || outCoords.y >= outDims.y) {
+        return;
+    }
+
+    ivec2 cbcrCoords = ivec2(
+        outCoords.x >> 1,
+        inputIs420 != 0 ? (outCoords.y >> 1) : outCoords.y);
+
+    float y = HgiTexelFetch_yTexture(outCoords).x;
+    vec2 cbcr = HgiTexelFetch_cbcrTexture(cbcrCoords).xy;
+    vec3 rgb = YCbCrToRGB(y, cbcr.x, cbcr.y);
+
+    // CVPixelBuffer rows are top-down; UsdUVTexture expects the bottom-up
+    // orientation produced by HioImage for ordinary image textures.
+    ivec2 writeCoords = ivec2(outCoords.x, outDims.y - 1 - outCoords.y);
+    HgiSet_outTexture(writeCoords, vec4(rgb, 1.0));
+}
