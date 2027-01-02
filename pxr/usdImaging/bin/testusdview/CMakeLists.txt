@@ -316,6 +316,15 @@ pxr_register_test(testUsdviewMeshBounds
     EXPECTED_RETURN_CODE 0
 )
 
+pxr_register_test(testUsdviewDynamicTexture
+    PYTHON
+    COMMAND "${CMAKE_INSTALL_PREFIX}/bin/testusdview --testScript testUsdviewDynamicTexture.py smpteBars.usda"
+    TESTENV testenv/testUsdviewDynamicTexture
+    EXPECTED_RETURN_CODE 0
+    ENV
+        PXR_USDVIEW_SUPPRESS_STATE_SAVING=1
+)
+
 pxr_register_test(testUsdviewFreeCamera
     PYTHON
     COMMAND "${CMAKE_INSTALL_PREFIX}/bin/testusdview --testScript testUsdviewFreeCamera.py Block.usda"
