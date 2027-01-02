@@ -15,6 +15,10 @@
   hooks and resource/Hgi accessors on `HdStDynamicUvTextureObject`. Existing
   static UV/UDIM/Ptex and dynamic UV texture behavior is unchanged when no
   resolver is installed or claims a path.
+- Added a built-in procedural texture resolver for `proc-smpte://` material
+  texture paths that renders SMPTE color bars with a running 8x8 bitmap
+  timecode, demonstrating the dynamic texture resolver and UV texture
+  lifecycle hooks without external assets or codecs.
 
 ## [26.11.1] - 2026-10-21
 

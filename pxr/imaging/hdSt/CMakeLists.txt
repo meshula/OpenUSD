@@ -109,6 +109,7 @@ pxr_library(hdSt
         package
         points
         primUtils
+        procTextureResolver
         ptexTextureObject
         renderBuffer
         renderBufferPool
@@ -413,6 +414,16 @@ pxr_build_test(testHdStDynamicTextureHooks
         vt
     CPPFILES
         testenv/testHdStDynamicTextureHooks.cpp
+)
+pxr_build_test(testHdStProcTextureResolver
+    LIBRARIES
+        hdSt
+        hd
+        hgi
+        tf
+        vt
+    CPPFILES
+        testenv/testHdStProcTextureResolver.cpp
 )
 pxr_build_test(testHdStFaceCulling
     LIBRARIES
@@ -2363,6 +2374,12 @@ pxr_register_test(testHdStDrawItemsCache
 )
 pxr_register_test(testHdStDynamicTextureHooks
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testHdStDynamicTextureHooks --offscreen"
+    EXPECTED_RETURN_CODE 0
+    ENV
+        TF_DEBUG=HD_SAFE_MODE
+)
+pxr_register_test(testHdStProcTextureResolver
+    COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testHdStProcTextureResolver --offscreen"
     EXPECTED_RETURN_CODE 0
     ENV
         TF_DEBUG=HD_SAFE_MODE
