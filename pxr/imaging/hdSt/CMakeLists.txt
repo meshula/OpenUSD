@@ -404,6 +404,16 @@ pxr_build_test(testHdStDynamicUvTexture
     CPPFILES
         testenv/testHdStDynamicUvTexture.cpp
 )
+pxr_build_test(testHdStDynamicTextureHooks
+    LIBRARIES
+        hdSt
+        hd
+        hgi
+        tf
+        vt
+    CPPFILES
+        testenv/testHdStDynamicTextureHooks.cpp
+)
 pxr_build_test(testHdStFaceCulling
     LIBRARIES
         hdSt
@@ -2349,6 +2359,12 @@ pxr_register_test(testHdStDrawItemsCache
     EXPECTED_RETURN_CODE 0
     ENV
         HDST_ENABLE_DRAW_ITEMS_CACHE=1
+        TF_DEBUG=HD_SAFE_MODE
+)
+pxr_register_test(testHdStDynamicTextureHooks
+    COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testHdStDynamicTextureHooks --offscreen"
+    EXPECTED_RETURN_CODE 0
+    ENV
         TF_DEBUG=HD_SAFE_MODE
 )
 pxr_register_test(testHdStDynamicUvTexture
