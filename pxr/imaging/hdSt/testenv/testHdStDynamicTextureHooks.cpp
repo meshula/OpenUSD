@@ -234,8 +234,11 @@ _ProcessMaterialTexture(
 void
 _TestRegistryResolverHook(HdStResourceRegistry * const registry)
 {
-    _Check(registry->GetDynamicTextureResolver() == nullptr,
-           "dynamic texture resolver must default to null");
+    // A render delegate installs its default procedural resolver; a direct
+    // resource registry starts with no resolver (verified by
+    // testHdStProcTextureResolver).
+    _Check(registry->GetDynamicTextureResolver() != nullptr,
+           "render delegate must install default resolver");
 
     auto resolver = std::make_shared<TestDynamicTextureResolver>();
     registry->SetDynamicTextureResolver(resolver);

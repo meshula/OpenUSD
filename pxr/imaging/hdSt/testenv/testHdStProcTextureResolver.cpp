@@ -10,6 +10,7 @@
 
 #include "pxr/imaging/hdSt/dynamicUvTextureImplementation.h"
 #include "pxr/imaging/hdSt/dynamicUvTextureObject.h"
+#include "pxr/imaging/hdSt/renderDelegate.h"
 #include "pxr/imaging/hdSt/resourceRegistry.h"
 #include "pxr/imaging/hdSt/subtextureIdentifier.h"
 #include "pxr/imaging/hdSt/textureIdentifier.h"
@@ -18,7 +19,11 @@
 #include "pxr/imaging/hdSt/unitTestGLDrawing.h"
 #include "pxr/imaging/hdSt/unitTestHelper.h"
 
+#include "pxr/imaging/hd/driver.h"
+#include "pxr/imaging/hd/renderIndex.h"
+#include "pxr/imaging/hgi/hgi.h"
 #include "pxr/imaging/hgi/texture.h"
+#include "pxr/imaging/hgi/tokens.h"
 
 #include "pxr/base/tf/errorMark.h"
 #include "pxr/base/vt/value.h"
@@ -263,6 +268,47 @@ _TestResolverAndDynamicTexture(HdStResourceRegistry * const registry)
     textureRegistry.GarbageCollect();
 }
 
+void
+_TestDefaultResolverInstalledByRenderDelegate()
+{
+    std::unique_ptr<Hgi> hgi = Hgi::CreatePlatformDefaultHgi();
+    _Check(bool(hgi), "create Hgi for default resolver test");
+
+    {
+        HdStResourceRegistry directRegistry(hgi.get());
+        _Check(directRegistry.GetDynamicTextureResolver() == nullptr,
+               "direct resource registry defaults to no resolver");
+    }
+
+    HdDriver hgiDriver{
+        HgiTokens->renderDriver,
+        VtValue(hgi.get())};
+    HdStRenderDelegate renderDelegate;
+    std::unique_ptr<HdRenderIndex> renderIndex(
+        HdRenderIndex::New(&renderDelegate, {&hgiDriver}));
+    _Check(bool(renderIndex),
+           "create render index for default resolver test");
+
+    auto registry = std::static_pointer_cast<HdStResourceRegistry>(
+        renderIndex->GetResourceRegistry());
+    _Check(bool(registry),
+           "get resource registry for default resolver test");
+    HdStDynamicTextureResolver * const resolver =
+        registry->GetDynamicTextureResolver();
+    _Check(resolver != nullptr,
+           "HdStRenderDelegate installs default procedural resolver");
+
+    HdStTextureIdentifier id;
+    const VtValue fallback;
+    _Check(resolver->ResolveTextureIdentifier(
+               "proc-smpte://bars?fps=24&width=64&height=36&time=0",
+               fallback, &id),
+           "default resolver claims proc-smpte path");
+    _Check(!resolver->ResolveTextureIdentifier(
+               "stockTexture.png", fallback, &id),
+           "default resolver declines stock texture path");
+}
+
 class My_TestGLDrawing final : public HdSt_UnitTestGLDrawing
 {
 public:
@@ -283,6 +329,7 @@ public:
         _TestRenderSmpteBars();
         _TestResolverAndDynamicTexture(
             _driver->GetResourceRegistry().get());
+        _TestDefaultResolverInstalledByRenderDelegate();
     }
 
 private:

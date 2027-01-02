@@ -21,6 +21,7 @@
 #include "pxr/imaging/hdSt/mesh.h"
 #include "pxr/imaging/hdSt/package.h"
 #include "pxr/imaging/hdSt/points.h"
+#include "pxr/imaging/hdSt/procTextureResolver.h"
 #include "pxr/imaging/hdSt/renderBuffer.h"
 #include "pxr/imaging/hdSt/renderPass.h"
 #include "pxr/imaging/hdSt/renderPassState.h"
@@ -67,6 +68,10 @@ TF_DEFINE_ENV_SETTING(HDST_ENABLE_NATIVE_IMPLICITS, false,
     "Enable native rendering of all implicit surface primitives supported "
     "by Storm (e.g., spheres, cones) instead of converting them to meshes "
     "via the implicit surface scene index.");
+
+TF_DEFINE_ENV_SETTING(HDST_ENABLE_PROC_TEXTURE_RESOLVER, true,
+    "Install the built-in procedural texture resolver for proc-smpte:// "
+    "material texture paths on Storm resource registries.");
 
 namespace {
 const TfTokenVector _SupportedRprimTypes()
@@ -317,6 +322,14 @@ HdStRenderDelegate::SetDrivers(HdDriverVector const& drivers)
 
     _resourceRegistry =
         _HgiToResourceRegistryMap::GetInstance().GetOrCreateRegistry(_hgi);
+
+    // Install the built-in procedural test pattern resolver as a default,
+    // while still allowing hosts to override it with their own resolver.
+    if (TfGetEnvSetting(HDST_ENABLE_PROC_TEXTURE_RESOLVER) &&
+        !_resourceRegistry->GetDynamicTextureResolver()) {
+        _resourceRegistry->SetDynamicTextureResolver(
+            HdStCreateProcTextureResolver());
+    }
 }
 
 const TfTokenVector &

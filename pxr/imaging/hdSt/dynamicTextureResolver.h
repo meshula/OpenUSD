@@ -26,11 +26,13 @@ class HdStTextureIdentifier;
 /// schemas or value-resolution behavior.
 ///
 /// A resolver is installed on a specific HdStResourceRegistry via
-/// SetDynamicTextureResolver; it is not process-global state. When no
-/// resolver is installed (the default), or when ResolveTextureIdentifier
-/// returns false for a path, hdSt follows its stock static texture dispatch
-/// (asset UV, UDIM, Ptex, or explicit HdStTextureIdentifier material values)
-/// exactly as before.
+/// SetDynamicTextureResolver; it is not process-global state. A direct
+/// HdStResourceRegistry starts without a resolver; HdStRenderDelegate
+/// installs the built-in procedural resolver (for proc-smpte:// paths) by
+/// default, which hosts may replace or clear. When no resolver is installed,
+/// or when ResolveTextureIdentifier returns false for a path, hdSt follows
+/// its stock static texture dispatch (asset UV, UDIM, Ptex, or explicit
+/// HdStTextureIdentifier material values) exactly as before.
 ///
 /// Lifecycle and threading:
 /// - The resolver is owned by the resource registry's shared_ptr and is used

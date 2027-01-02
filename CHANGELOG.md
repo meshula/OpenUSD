@@ -18,7 +18,10 @@
 - Added a built-in procedural texture resolver for `proc-smpte://` material
   texture paths that renders SMPTE color bars with a running 8x8 bitmap
   timecode, demonstrating the dynamic texture resolver and UV texture
-  lifecycle hooks without external assets or codecs.
+  lifecycle hooks without external assets or codecs. `HdStRenderDelegate`
+  installs it by default; it can be replaced via
+  `SetDynamicTextureResolver` or disabled with
+  `HDST_ENABLE_PROC_TEXTURE_RESOLVER=0`.
 
 ## [26.11.1] - 2026-10-21
 
