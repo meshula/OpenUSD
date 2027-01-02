@@ -49,6 +49,10 @@
 
 #include "pxr/base/tf/envSetting.h"
 #include "pxr/base/tf/getenv.h"
+#include "pxr/base/plug/plugin.h"
+#include "pxr/base/plug/registry.h"
+
+#include <dlfcn.h>
 #include "pxr/base/tf/staticTokens.h"
 
 
@@ -329,6 +333,43 @@ HdStRenderDelegate::SetDrivers(HdDriverVector const& drivers)
         !_resourceRegistry->GetDynamicTextureResolver()) {
         _resourceRegistry->SetDynamicTextureResolver(
             HdStCreateProcTextureResolver());
+    }
+
+    // Exploration host bridge: an application (e.g. usdview/usdrecord) can
+    // opt in to a plugin-provided dynamic texture resolver via
+    // DYNTEX_HOST_BRIDGE_PLUGIN=<plugin name>. The plugin must export
+    // DynTexInstallHostResolver(HdStResourceRegistry*). Unset by default so
+    // stock render delegate behavior is unchanged.
+    const std::string hostBridgePlugin =
+        TfGetenv("DYNTEX_HOST_BRIDGE_PLUGIN");
+    if (!hostBridgePlugin.empty()) {
+        PlugPluginPtr plugin =
+            PlugRegistry::GetInstance().GetPluginWithName(hostBridgePlugin);
+        if (plugin && plugin->Load()) {
+            void * const handle =
+                dlopen(plugin->GetPath().c_str(), RTLD_NOW | RTLD_LOCAL);
+            if (handle) {
+                using _InstallHostResolverFn = void (*)(HdStResourceRegistry *);
+                _InstallHostResolverFn install =
+                    reinterpret_cast<_InstallHostResolverFn>(
+                        dlsym(handle, "DynTexInstallHostResolver"));
+                if (install) {
+                    install(_resourceRegistry.get());
+                } else {
+                    TF_WARN("Dynamic texture host plugin '%s' has no "
+                            "DynTexInstallHostResolver symbol",
+                            hostBridgePlugin.c_str());
+                }
+            } else {
+                TF_WARN("Failed to dlopen dynamic texture host plugin '%s' "
+                        "(%s): %s",
+                        hostBridgePlugin.c_str(),
+                        plugin->GetPath().c_str(), dlerror());
+            }
+        } else {
+            TF_WARN("Failed to find/load dynamic texture host plugin '%s'",
+                    hostBridgePlugin.c_str());
+        }
     }
 }
 
